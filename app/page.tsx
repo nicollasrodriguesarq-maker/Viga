@@ -105,7 +105,8 @@ export default function Home() {
     const token = localStorage.getItem('viga_token')
     const savedEmail = localStorage.getItem('viga_email')
     if (token && savedEmail) {
-      if (ehAppInstalado()) { window.location.href = '/m'; return }
+      const painelCompleto = new URLSearchParams(window.location.search).has('completo') // veio do "Mais" do app
+      if (ehAppInstalado() && !painelCompleto) { window.location.href = '/m'; return }
       setUserEmail(savedEmail)
       setLogado(true)
     }

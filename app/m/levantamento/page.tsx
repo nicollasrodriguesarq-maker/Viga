@@ -5,7 +5,7 @@ import { otimizarImagemParaUpload, escreverRelatorio } from '../../lib/imagem'
 import { calcularPrazoProposta, ritmoValido } from '../../lib/prazoObra'
 import MobileShell from '../components/MobileShell'
 import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permissoes'
-import { CHAVE, useAbrirAlvo } from '../../lib/abrirAlvo'
+import { CHAVE, prepararAlvo, useAbrirAlvo } from '../../lib/abrirAlvo'
 import SeletorClienteCrm from '../../components/SeletorClienteCrm'
 import ResponsavelDoDocumento from '../../components/ResponsavelDoDocumento'
 import { CLIENTE_CRM_VAZIO, leadDoLevantamento, registrarClienteNoCrmInterativo, validarClienteCrm, vincularLeadAoRegistro, type ValorClienteCrm } from '../../lib/clienteCrm'
@@ -1062,7 +1062,10 @@ export default function LevantamentoMobile() {
     return (
       <MobileShell title={detalhe.codigo}>
         <div className="p-4 flex flex-col gap-4 pb-8">
-          <button className="text-primary text-sm font-semibold text-left" onClick={() => { setDetalhe(null); setTela(null) }}>← Voltar à lista</button>
+          <div className="flex items-center justify-between gap-3">
+            <button className="text-primary text-sm font-semibold text-left" onClick={() => { setDetalhe(null); setTela(null) }}>← Voltar à lista</button>
+            <button className="text-[12px] font-semibold text-on-surface-variant border border-outline-variant rounded-lg px-2.5 py-1.5 shrink-0" data-testid="versao-completa" onClick={() => { prepararAlvo(CHAVE.levantamento, detalhe.id); window.location.href = '/levantamento' }}>🖥️ Versão completa</button>
+          </div>
           <div className="bg-surface-container border border-outline-variant rounded-xl p-4">
             <div className="font-bold text-on-surface">{detalhe.nome || detalhe.cliente}</div>
             <div className="text-body-sm text-on-surface-variant mt-1">{detalhe.cliente}</div>

@@ -5,7 +5,7 @@ import { escreverRelatorio } from '../../lib/imagem'
 import MobileShell from '../components/MobileShell'
 import { calcularPrazoProposta, ritmoValido } from '../../lib/prazoObra'
 import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permissoes'
-import { CHAVE, useAbrirAlvo } from '../../lib/abrirAlvo'
+import { CHAVE, prepararAlvo, useAbrirAlvo } from '../../lib/abrirAlvo'
 import { rotuloRev, codigoComRev } from '../../lib/revisoes'
 import { brutoItem, descontoItem, liquidoItem, pctDescontoItem, fatorDesconto, tipoDescontoItem } from '../../lib/orcamentoCalc'
 
@@ -522,7 +522,10 @@ export default function OrcamentoMobile() {
     return (
       <MobileShell title={codigoComRev(detalhe)}>
         <div className="p-4 flex flex-col gap-4 pb-8">
-          <button className="text-primary text-sm font-semibold text-left" onClick={() => { setDetalhe(null); setAmbienteAberto(null) }}>← Voltar à lista</button>
+          <div className="flex items-center justify-between gap-3">
+            <button className="text-primary text-sm font-semibold text-left" onClick={() => { setDetalhe(null); setAmbienteAberto(null) }}>← Voltar à lista</button>
+            <button className="text-[12px] font-semibold text-on-surface-variant border border-outline-variant rounded-lg px-2.5 py-1.5 shrink-0" data-testid="versao-completa" onClick={() => { prepararAlvo(CHAVE.orcamento, detalhe.id); window.location.href = '/orcamento' }}>🖥️ Versão completa</button>
+          </div>
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-on-surface-variant/10 text-on-surface-variant border-on-surface-variant/20">🔒 Somente leitura</span>

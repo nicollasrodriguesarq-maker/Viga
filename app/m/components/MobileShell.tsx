@@ -2,7 +2,7 @@
 import { ReactNode, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { obterMinhasPermissoesApp, temAcessoModuloApp, type PermissoesApp } from '../../lib/permissoes'
+import { obterMinhasPermissoes, obterMinhasPermissoesApp, temAcessoModulo, temAcessoModuloApp, type Permissoes, type PermissoesApp } from '../../lib/permissoes'
 
 interface NavItem {
   icon: string
@@ -20,6 +20,20 @@ const NAV: NavItem[] = [
   { icon: 'event', label: 'Agenda', href: '/m/agenda', modulo: 'agenda' },
 ]
 
+// Tudo o que existe no computador, com a mesma tela completa (o menu lateral vira gaveta no celular).
+const COMPLETOS: { icon: string; label: string; desc: string; href: string; modulo?: string; gestor?: boolean; admin?: boolean }[] = [
+  { icon: 'dashboard', label: 'Dashboard completo', desc: 'Indicadores, alertas, atividades e anotações', href: '/?completo=1' },
+  { icon: 'construction', label: 'Obras (completo)', desc: 'Equipe, lançamentos, cartão, cliente, relatórios', href: '/obras', modulo: 'obras' },
+  { icon: 'account_balance_wallet', label: 'Financeiro (completo)', desc: 'Lançamentos, contas, cartões, relatórios', href: '/financeiro', modulo: 'financeiro' },
+  { icon: 'architecture', label: 'Levantamento (completo)', desc: 'Ambientes, itens, arquivos, proposta', href: '/levantamento', modulo: 'levantamento' },
+  { icon: 'work', label: 'Orçamento (completo)', desc: 'Criar e editar itens, revisões, proposta', href: '/orcamento', modulo: 'orcamento' },
+  { icon: 'event', label: 'Agenda (completa)', desc: 'Compromissos, participantes, calendário', href: '/agenda', modulo: 'agenda' },
+  { icon: 'group', label: 'Clientes & CRM', desc: 'Pipeline, clientes e prospecção', href: '/crm', modulo: 'crm' },
+  { icon: 'real_estate_agent', label: 'Oportunidades', desc: 'Captação de imóveis para flip', href: '/oportunidades', modulo: 'oportunidades' },
+  { icon: 'assignment', label: 'Equipes & Atividades', desc: 'Atividades da equipe e times', href: '/equipes', gestor: true },
+  { icon: 'settings', label: 'Configurações', desc: 'Usuários, empresa e acessos', href: '/configuracoes', admin: true },
+]
+
 interface MobileShellProps {
   children: ReactNode
   title: string
@@ -28,10 +42,17 @@ interface MobileShellProps {
 export default function MobileShell({ children, title }: MobileShellProps) {
   const pathname = usePathname()
   const [permissoes, setPermissoes] = useState<PermissoesApp | null>(null)
+  const [permDesktop, setPermDesktop] = useState<Permissoes | null>(null)
+  const [maisAberto, setMaisAberto] = useState(false)
 
-  useEffect(() => { obterMinhasPermissoesApp().then(setPermissoes) }, [])
+  useEffect(() => { obterMinhasPermissoesApp().then(setPermissoes); obterMinhasPermissoes().then(setPermDesktop) }, [])
+  useEffect(() => { setMaisAberto(false) }, [pathname])
 
   const navVisivel = NAV.filter(item => !item.modulo || temAcessoModuloApp(permissoes, item.modulo))
+
+  const ehAdmin = permDesktop?.role === 'admin'
+  const ehGestor = ehAdmin || permDesktop?.role === 'gerente_time'
+  const completos = COMPLETOS.filter(c => (!c.modulo || temAcessoModulo(permDesktop, c.modulo)) && (!c.gestor || ehGestor) && (!c.admin || ehAdmin))
 
   function sair() {
     localStorage.removeItem('viga_token')
@@ -73,8 +94,35 @@ export default function MobileShell({ children, title }: MobileShellProps) {
               </li>
             )
           })}
+          <li className="flex-1">
+            <button type="button" onClick={() => setMaisAberto(true)} data-testid="app-mais"
+              className="w-full flex flex-col items-center justify-center gap-0.5 py-2 text-on-surface-variant">
+              <span className="material-symbols-outlined text-[22px]">apps</span>
+              <span className="text-[10px] font-semibold leading-none">Mais</span>
+            </button>
+          </li>
         </ul>
       </nav>
+
+      {maisAberto && (
+        <div className="fixed inset-0 z-[60] bg-black/70 flex items-end" onClick={e => e.target === e.currentTarget && setMaisAberto(false)} data-testid="app-mais-gaveta">
+          <div className="bg-surface-container border-t border-outline-variant rounded-t-2xl w-full max-h-[85vh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            <div className="flex items-center justify-between px-4 pt-4 pb-2">
+              <div className="font-headline text-headline-sm text-on-surface">Todas as funções</div>
+              <button onClick={() => setMaisAberto(false)} className="text-on-surface-variant" aria-label="Fechar"><span className="material-symbols-outlined">close</span></button>
+            </div>
+            <div className="px-2 pb-2 flex flex-col">
+              {completos.map(c => (
+                <a key={c.href} href={c.href} className="flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-surface-variant/50 active:bg-surface-variant" data-testid="app-mais-item">
+                  <span className="material-symbols-outlined text-primary">{c.icon}</span>
+                  <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-on-surface">{c.label}</span><span className="block text-[12px] text-on-surface-variant">{c.desc}</span></span>
+                  <span className="material-symbols-outlined text-on-surface-variant text-[18px]">chevron_right</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

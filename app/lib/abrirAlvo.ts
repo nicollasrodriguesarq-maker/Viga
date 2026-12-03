@@ -24,6 +24,11 @@ export function definirAlvo(chave: string, id: string, aba?: string) {
   } catch { /* sem armazenamento: o alerta abre só a página */ }
 }
 
+// Deixa o destino gravado para a PRÓXIMA página (sem avisar a página atual) — usado ao trocar de tela, como o "Versão completa" do app.
+export function prepararAlvo(chave: string, id: string, aba?: string) {
+  try { localStorage.setItem(chave, id); if (aba) localStorage.setItem(chave + '_aba', aba); else localStorage.removeItem(chave + '_aba') } catch { /* sem armazenamento: abre só a página */ }
+}
+
 // `pronto` = a página já carregou os dados necessários para encontrar o item. `abrir` recebe o id (e a aba, se houver).
 export function useAbrirAlvo(chave: string, pronto: boolean, abrir: (id: string, aba: string | null) => void) {
   const [pendente, setPendente] = useState<{ id: string; aba: string | null } | null>(null)

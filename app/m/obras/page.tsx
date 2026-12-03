@@ -5,7 +5,7 @@ import MobileShell from '../components/MobileShell'
 import ResponsavelDoDocumento from '../../components/ResponsavelDoDocumento'
 import { arred2 } from '../../lib/datas'
 import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permissoes'
-import { CHAVE, useAbrirAlvo } from '../../lib/abrirAlvo'
+import { CHAVE, prepararAlvo, useAbrirAlvo } from '../../lib/abrirAlvo'
 import MateriaisObra from '../../components/MateriaisObra'
 import { calcularAbatimento, modoAbatimentoDe, type ModoAbatimento } from '../../lib/medicoesCalc'
 import { calcularDatasOrcamento, ritmoValido } from '../../lib/prazoObra'
@@ -1899,7 +1899,10 @@ export default function ObrasMobile() {
     return (
       <MobileShell title={detalhe.codigo}>
         <div className="p-4 flex flex-col gap-4 pb-8">
-          <button className="text-primary text-sm font-semibold text-left" onClick={() => { setDetalhe(null); setTela(null) }}>← Voltar à lista</button>
+          <div className="flex items-center justify-between gap-3">
+            <button className="text-primary text-sm font-semibold text-left" onClick={() => { setDetalhe(null); setTela(null) }}>← Voltar à lista</button>
+            <button className="text-[12px] font-semibold text-on-surface-variant border border-outline-variant rounded-lg px-2.5 py-1.5 shrink-0" data-testid="versao-completa" onClick={() => { prepararAlvo(CHAVE.obra, detalhe.id); window.location.href = '/obras' }}>🖥️ Versão completa</button>
+          </div>
           <div>
             <div className="text-headline-sm font-headline text-on-surface">{detalhe.nome}</div>
             <div className="text-body-sm text-on-surface-variant">{detalhe.cliente}{detalhe.endereco ? ' · ' + detalhe.endereco : ''}</div>

@@ -40,7 +40,7 @@ export default function AlertsBell() {
         )}
       </button>
       {aberto && (
-        <div className="absolute right-0 top-full mt-2 w-96 max-h-[70vh] overflow-y-auto bg-surface-container border border-outline-variant rounded-2xl shadow-2xl z-[1100] p-3">
+        <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[4.25rem] sm:top-full mt-2 sm:w-96 max-h-[70vh] overflow-y-auto bg-surface-container border border-outline-variant rounded-2xl shadow-2xl z-[1100] p-3">
           {alertas.length === 0 ? (
             <div className="text-center text-on-surface-variant text-sm py-8">Nenhum alerta no momento 🎉</div>
           ) : (

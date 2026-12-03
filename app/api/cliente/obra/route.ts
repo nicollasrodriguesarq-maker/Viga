@@ -1,4 +1,4 @@
-import { lerSessao, sbJson, serviceKey, tokenDoRequest } from '../_shared'
+import { SUPABASE_URL, lerSessao, sbJson, serviceKey, tokenDoRequest } from '../_shared'
 import { modoEfetivoCronograma, montarLinhasCronograma, ordenarLinhasCronograma, ordemCategoriaPadrao, statusVisualEtapa } from '../../../lib/cronograma'
 import { baseParaMedicao, calcularMedicoes, chaveGrupoMedicao } from '../../../lib/medicoesCalc'
 
@@ -175,6 +175,33 @@ export async function GET(req: Request) {
     } : null,
   }
 
+  // ── Materiais (só obra de gerenciamento: o cliente acompanha o que falta comprar) ──
+  // Nada de observações internas. Os anexos (NF/proposta) saem como link assinado de 1 hora, gerado aqui no servidor.
+  let materiais: any[] | null = null
+  if (gerenciamento) {
+    try {
+      const mats = await sbJson<any[]>(`obra_materiais?obra_id=eq.${obraId}&order=created_at&select=id,item,descricao,categoria,ambiente,quantidade,unidade,valor_unitario,fornecedor,status,data_compra,data_prevista,data_chegada,conferido,troca_de,ocorrido,motivo_troca&limit=2000`)
+      const idsMat = mats.map(m => m.id).filter((i: string) => UUID.test(i))
+      const anexosMat = idsMat.length ? await sbJson<any[]>(`obra_material_anexos?material_id=in.(${idsMat.join(',')})&select=id,material_id,tipo,nome,caminho&order=created_at&limit=5000`) : []
+      const links = new Map<string, string>()
+      await Promise.all(anexosMat.map(async a => {
+        try {
+          const r = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/obra-materiais/${String(a.caminho).split('/').map(encodeURIComponent).join('/')}`, {
+            method: 'POST', headers: { apikey: serviceKey() as string, Authorization: 'Bearer ' + serviceKey(), 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600 }),
+          })
+          const d = await r.json()
+          if (r.ok && d.signedURL) links.set(a.id, `${SUPABASE_URL}/storage/v1${d.signedURL}`)
+        } catch { /* sem link: o anexo aparece sem abrir */ }
+      }))
+      materiais = mats.map(m => ({
+        id: m.id, item: m.item, descricao: m.descricao, categoria: m.categoria, ambiente: m.ambiente, quantidade: num(m.quantidade), unidade: m.unidade,
+        valor_unitario: m.valor_unitario != null ? num(m.valor_unitario) : null, fornecedor: m.fornecedor, status: m.status, data_compra: m.data_compra,
+        data_prevista: m.data_prevista, data_chegada: m.data_chegada, conferido: !!m.conferido, troca: !!m.troca_de, ocorrido: m.ocorrido, motivo_troca: m.motivo_troca,
+        anexos: anexosMat.filter(a => a.material_id === m.id).map(a => ({ id: a.id, tipo: a.tipo, nome: a.nome, url: links.get(a.id) || null })),
+      }))
+    } catch { materiais = [] } // lista ainda não ativada no banco: o portal continua funcionando
+  }
+
   return Response.json({
     empresa: empresa[0] || null,
     obra: { id: obra.id, codigo: obra.codigo, nome: obra.nome, tipo: obra.tipo, cliente: obra.cliente, endereco: obra.endereco, responsavel: obra.responsavel, status: obra.status, data_inicio: obra.data_inicio, data_previsao: obra.data_previsao, data_conclusao: obra.data_conclusao, gerenciamento },
@@ -185,5 +212,6 @@ export async function GET(req: Request) {
     medicoes: grupos,
     financeiro,
     visitas,
+    materiais,
   }, { headers: SEM_CACHE })
 }

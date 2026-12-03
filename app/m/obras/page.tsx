@@ -6,6 +6,7 @@ import ResponsavelDoDocumento from '../../components/ResponsavelDoDocumento'
 import { arred2 } from '../../lib/datas'
 import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permissoes'
 import { CHAVE, useAbrirAlvo } from '../../lib/abrirAlvo'
+import MateriaisObra from '../../components/MateriaisObra'
 import { calcularAbatimento, modoAbatimentoDe, type ModoAbatimento } from '../../lib/medicoesCalc'
 import { calcularDatasOrcamento, ritmoValido } from '../../lib/prazoObra'
 import { MODOS_CRONOGRAMA, TIPOS_ALTERACAO_CRONOGRAMA, modoEfetivoCronograma, montarLinhasCronograma, ordenarLinhasCronograma, statusVisualEtapa, ultimoMotivoEtapa, htmlSecaoCronogramaPDF, hojeISO, dataParaISO, type LinhaCronograma } from '../../lib/cronograma'
@@ -1925,7 +1926,7 @@ export default function ObrasMobile() {
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {[['resumo', '📋 Resumo'], ['visitas', '📷 Visitas'], ['medicoes', '📐 Medições'], ['servicos', '🔧 Serviços'], ['cronograma', '📅 Cronograma'], ['funcionarios', '🪪 Funcionários'], ['nf', '🧾 NF']].map(([id, nome]) => (
+            {[['resumo', '📋 Resumo'], ['visitas', '📷 Visitas'], ['medicoes', '📐 Medições'], ['servicos', '🔧 Serviços'], ['materiais', '🧱 Materiais'], ['cronograma', '📅 Cronograma'], ['funcionarios', '🪪 Funcionários'], ['nf', '🧾 NF']].map(([id, nome]) => (
               <button key={id} onClick={() => setAba(id)}
                 className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${aba === id ? 'bg-primary/10 text-primary border-primary/30' : 'bg-surface-container text-on-surface-variant border-outline-variant'}`}>
                 {nome}
@@ -1968,6 +1969,8 @@ export default function ObrasMobile() {
               </div>
             </div>
           )}
+
+          {aba === 'materiais' && <MateriaisObra obra={detalhe} meuId={meuId} />}
 
           {aba === 'servicos' && (
             <div className="flex flex-col gap-3">

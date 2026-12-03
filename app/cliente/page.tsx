@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState, Fragment } from 'react'
+import { STATUS_MATERIAL, abrirPdfMateriais, baixarExcelMateriais, dataBR as dataBRMat, moeda as moedaMat, type LinhaMaterial } from '../lib/materiais'
 
 // Portal do cliente: só enxerga a obra dele. Os dados vêm de /api/cliente/obra, que no servidor
 // entrega apenas o que o cliente pode ver (nada de custos, lucro, compras ou cartão).
@@ -145,7 +146,7 @@ export default function PortalCliente() {
             </div>
 
             <div className="flex gap-2 overflow-x-auto pb-2 mb-4">
-              {ABAS.map(([id, nome]) => (
+              {[...ABAS, ...(dados?.materiais ? [['materiais', '🧱 Materiais'] as [string, string]] : [])].map(([id, nome]) => (
                 <button key={id} onClick={() => setAba(id)} data-testid={`aba-cliente-${id}`}
                   className={`px-4 py-2 rounded-lg border text-sm font-semibold whitespace-nowrap cursor-pointer transition-all ${aba === id ? 'border-primary bg-primary/10 text-primary' : 'border-outline-variant bg-surface-container text-on-surface-variant hover:bg-surface-variant/50'}`}>{nome}</button>
               ))}
@@ -197,6 +198,47 @@ export default function PortalCliente() {
                 )}
               </div>
             )}
+
+            {aba === 'materiais' && dados.materiais && (() => {
+              const lista: any[] = dados.materiais
+              const opcoes = { obraNome: obra.nome, cliente: obra.cliente, endereco: obra.endereco, empresa: dados.empresa?.nome_empresa || undefined, mostrarValores: true }
+              const linhas: LinhaMaterial[] = lista
+              const contagem = (s: string) => lista.filter(m => m.status === s).length
+              const pendentes = lista.filter(m => m.status === 'a_comprar' || m.status === 'em_cotacao')
+              const total = lista.filter(m => m.status !== 'em_troca' && m.status !== 'cancelado').reduce((a, m) => a + m.quantidade * (m.valor_unitario || 0), 0)
+              return (
+                <div className="flex flex-col gap-4" data-testid="cliente-materiais">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {[['A comprar / cotação', contagem('a_comprar') + contagem('em_cotacao'), 'text-secondary'], ['Comprados (a chegar)', contagem('comprado'), 'text-tertiary'], ['Recebidos', contagem('recebido'), 'text-primary-container'], ['Total previsto', moeda(total), 'text-primary']].map(([r, v, c]) => (
+                      <div key={r as string} className={cardCls + ' !p-4'}><div className="text-[11px] text-on-surface-variant uppercase tracking-wide mb-1">{r}</div><div className={'text-xl font-bold ' + c}>{v}</div></div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2 flex-wrap">
+                    <button className="px-4 py-2 rounded-lg border border-outline-variant bg-surface-container text-sm cursor-pointer" onClick={() => abrirPdfMateriais(linhas, opcoes)} data-testid="cliente-pdf">📄 Baixar PDF</button>
+                    <button className="px-4 py-2 rounded-lg border border-outline-variant bg-surface-container text-sm cursor-pointer" onClick={() => abrirPdfMateriais(linhas, { ...opcoes, apenasPendentes: true, titulo: 'Lista de compras' })} data-testid="cliente-pdf-loja">🛒 Lista para a loja ({pendentes.length})</button>
+                    <button className="px-4 py-2 rounded-lg border border-outline-variant bg-surface-container text-sm cursor-pointer" onClick={() => baixarExcelMateriais(linhas, opcoes)} data-testid="cliente-excel">📊 Baixar Excel</button>
+                  </div>
+                  <div className={cardCls}>
+                    <div className="text-sm font-bold mb-3">Materiais da obra</div>
+                    {lista.length === 0 ? <div className="text-on-surface-variant text-sm py-6 text-center">A lista de materiais ainda não foi cadastrada.</div> : (
+                      <div className="overflow-x-auto"><table className="w-full text-sm border-collapse">
+                        <thead><tr className="border-b border-outline-variant">{['Material', 'Qtd.', 'Loja', 'Situação', 'Chegada', 'Total', 'Anexos'].map(h => <th key={h} className="text-left px-3 py-2 text-[10px] text-on-surface-variant uppercase whitespace-nowrap">{h}</th>)}</tr></thead>
+                        <tbody>{lista.map((m: any) => (
+                          <tr key={m.id} className="border-b border-outline-variant align-top" data-testid="cliente-linha-material">
+                            <td className="px-3 py-2.5"><div className="font-semibold">{m.item}{m.troca && <span className="ml-1.5 text-[10px] font-bold text-error">TROCA</span>}</div>{(m.descricao || m.ambiente) && <div className="text-[11px] text-on-surface-variant">{[m.ambiente, m.descricao].filter(Boolean).join(' · ')}</div>}{m.ocorrido && <div className="text-[11px] text-error">⚠️ {m.ocorrido}</div>}</td>
+                            <td className="px-3 py-2.5 text-xs whitespace-nowrap">{String(m.quantidade).replace('.', ',')} {m.unidade}</td>
+                            <td className="px-3 py-2.5 text-xs">{m.fornecedor || '—'}</td>
+                            <td className="px-3 py-2.5 text-xs whitespace-nowrap"><span className={'inline-block px-2 py-0.5 rounded-full border text-[11px] font-semibold ' + STATUS_MATERIAL[m.status as keyof typeof STATUS_MATERIAL]?.cor}>{STATUS_MATERIAL[m.status as keyof typeof STATUS_MATERIAL]?.icone} {STATUS_MATERIAL[m.status as keyof typeof STATUS_MATERIAL]?.nome}</span>{m.conferido && <div className="text-[11px] text-primary-container mt-0.5">☑ conferido</div>}</td>
+                            <td className="px-3 py-2.5 text-xs whitespace-nowrap">{m.data_chegada ? 'Chegou ' + dataBRMat(m.data_chegada) : m.data_prevista ? 'Prev. ' + dataBRMat(m.data_prevista) : '—'}</td>
+                            <td className="px-3 py-2.5 text-xs whitespace-nowrap">{m.valor_unitario != null ? moedaMat(m.quantidade * m.valor_unitario) : '—'}</td>
+                            <td className="px-3 py-2.5 text-xs">{m.anexos.length === 0 ? '—' : m.anexos.map((a: any) => a.url ? <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="block text-primary hover:underline whitespace-nowrap">{a.tipo === 'nf' ? '🧾' : a.tipo === 'proposta' ? '📄' : '📎'} {a.nome.length > 22 ? a.nome.slice(0, 20) + '…' : a.nome}</a> : <span key={a.id} className="block text-on-surface-variant">{a.nome}</span>)}</td>
+                          </tr>))}
+                        </tbody></table></div>
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
 
             {aba === 'servicos' && (
               <div className={cardCls}>

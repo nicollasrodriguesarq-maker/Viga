@@ -20,7 +20,7 @@ const H = { 'Content-Type': 'application/json', apikey: ANON, Authorization: 'Be
 
 export const EVENTO_DADOS_ALTERADOS = 'viga:dados-alterados'
 
-export type CategoriaAlerta = 'followup' | 'proposta' | 'orcamento_vencido' | 'obra' | 'etapa' | 'pagar' | 'receber' | 'solicitacao' | 'convite' | 'prospeccao' | 'atividade_atrasada' | 'atividade_vencendo'
+export type CategoriaAlerta = 'followup' | 'proposta' | 'orcamento_vencido' | 'obra' | 'etapa' | 'pagar' | 'receber' | 'solicitacao' | 'convite' | 'prospeccao' | 'atividade_atrasada' | 'atividade_vencendo' | 'material_atrasado'
 
 export interface AlertaItem {
   id: string
@@ -45,9 +45,10 @@ export const META_ALERTA: Record<CategoriaAlerta, { icone: string; nome: string;
   convite: { icone: '📨', nome: 'Convites de reunião', texto: 'text-secondary', fundo: 'bg-secondary/10', borda: 'border-secondary/30' },
   atividade_atrasada: { icone: '⏰', nome: 'Atividades atrasadas', texto: 'text-error', fundo: 'bg-error/10', borda: 'border-error/30' },
   atividade_vencendo: { icone: '🔔', nome: 'Atividades perto do prazo', texto: 'text-tertiary', fundo: 'bg-tertiary/10', borda: 'border-tertiary/30' },
+  material_atrasado: { icone: '🧱', nome: 'Materiais atrasados', texto: 'text-error', fundo: 'bg-error/10', borda: 'border-error/30' },
   prospeccao: { icone: '🎯', nome: 'Prospecção do dia', texto: 'text-primary', fundo: 'bg-primary/10', borda: 'border-primary/30' },
 }
-export const ORDEM_CATEGORIAS: CategoriaAlerta[] = ['convite', 'atividade_atrasada', 'obra', 'etapa', 'pagar', 'atividade_vencendo', 'orcamento_vencido', 'followup', 'proposta', 'receber', 'prospeccao', 'solicitacao']
+export const ORDEM_CATEGORIAS: CategoriaAlerta[] = ['convite', 'atividade_atrasada', 'obra', 'material_atrasado', 'etapa', 'pagar', 'atividade_vencendo', 'orcamento_vencido', 'followup', 'proposta', 'receber', 'prospeccao', 'solicitacao']
 
 async function get(tabela: string, query = ''): Promise<any[]> {
   try {
@@ -113,6 +114,19 @@ export async function carregarAlertas(permEntrada?: Permissoes | null): Promise<
         })
       }
     }
+  }
+
+  // ── Materiais da obra: pedidos que passaram da chegada prevista sem chegar (some ao marcar "Chegou") ──
+  if (temAcessoModulo(perm, 'obras') && emExecucao.length > 0) {
+    try {
+      const atrasados = await get('obra_materiais', `?obra_id=in.(${emExecucao.map((o: any) => o.id).join(',')})&status=in.(comprado,em_cotacao)&data_prevista=lt.${hoje}&data_chegada=is.null&select=obra_id,item,data_prevista`)
+      for (const o of emExecucao) {
+        const mats = atrasados.filter((m: any) => m.obra_id === o.id).sort((a: any, b: any) => a.data_prevista.localeCompare(b.data_prevista))
+        if (mats.length === 0) continue
+        const pior = diasEntre(mats[0].data_prevista, hoje)
+        alertas.push({ id: 'material-' + o.id, categoria: 'material_atrasado', titulo: o.nome, descricao: `${mats.length} ${plural(mats.length, 'material atrasado', 'materiais atrasados')} (mais antigo: “${String(mats[0].item).slice(0, 40)}”, ${pior} ${plural(pior, 'dia', 'dias')} após a chegada prevista)`, href: '/obras', obraId: o.id, alvo: { chave: CHAVE.obra, id: o.id, aba: 'materiais' }, peso: pior })
+      }
+    } catch { /* lista de materiais ainda não ativada */ }
   }
 
   // ── Financeiro: contas a pagar (vencidas / próximos 7 dias) e a receber vencidas ──

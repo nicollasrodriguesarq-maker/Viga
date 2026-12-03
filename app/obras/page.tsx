@@ -13,6 +13,7 @@ import { calcularAbatimento, modoAbatimentoDe, type ModoAbatimento } from '../li
 import { calcularDatasOrcamento, ritmoValido } from '../lib/prazoObra'
 import { MODOS_CRONOGRAMA, TIPOS_ALTERACAO_CRONOGRAMA, modoEfetivoCronograma, montarLinhasCronograma, ordenarLinhasCronograma, statusVisualEtapa, ultimoMotivoEtapa, htmlSecaoCronogramaPDF, hojeISO, dataParaISO, type LinhaCronograma, type ModoCronograma } from '../lib/cronograma'
 import { CHAVE, useAbrirAlvo } from '../lib/abrirAlvo'
+import MateriaisObra from '../components/MateriaisObra'
 
 const BASE = 'https://vupjtoeqltzlnplijnzr.supabase.co/rest/v1'
 const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1cGp0b2VxbHR6bG5wbGlqbnpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2NTE4MzIsImV4cCI6MjA5NTIyNzgzMn0.gPSHIeM_dFQ_dmR1Ui1GSDLTVkFny2LDe2YtASapgPQ'
@@ -208,7 +209,7 @@ function corProgresso(pctValor: number) {
   return pctValor > 100 ? 'bg-error' : pctValor > 80 ? 'bg-tertiary' : 'bg-primary'
 }
 
-const TIPOS_OBRA = ['Obra Nova', 'Reforma', 'Retrofit', 'Projeto Arquitetura', 'Projeto Engenharia', 'Consultoria', 'Outro']
+const TIPOS_OBRA = ['Obra Nova', 'Reforma', 'Retrofit', 'House Flipping', 'Projeto Arquitetura', 'Projeto Engenharia', 'Consultoria', 'Outro']
 // Classificação macro pedida pelo usuário: execução física da obra x execução só do projeto
 // (arquitetônico/engenharia) — separado do campo "Tipo" acima, que já existia.
 const TIPOS_EXECUCAO = [{ v: 'obra', l: '🏗️ Execução de Obra' }, { v: 'projeto', l: '📐 Execução de Projeto' }]
@@ -2396,7 +2397,7 @@ export default function Obras() {
 
         {/* abas */}
         <div className="flex gap-2 mb-lg flex-wrap">
-          {([['resumo', '📋 Resumo'], ['equipe', '👷 Equipe'], ['funcionarios', '🪪 Funcionários'], ['servicos', '🔧 Serviços'], ['lancamentos', '💰 Lançamentos'], ['cartao', '💳 Cartão'], ['cronograma', '📅 Cronograma'], ['medicoes', '📐 Medições'], ['visitas', '📷 Visitas']] as [string, string][]).map(([id, nome]) => (
+          {([['resumo', '📋 Resumo'], ['equipe', '👷 Equipe'], ['funcionarios', '🪪 Funcionários'], ['servicos', '🔧 Serviços'], ['materiais', '🧱 Materiais'], ['lancamentos', '💰 Lançamentos'], ['cartao', '💳 Cartão'], ['cronograma', '📅 Cronograma'], ['medicoes', '📐 Medições'], ['visitas', '📷 Visitas']] as [string, string][]).map(([id, nome]) => (
             <button key={id} className={abaDetalhe === id ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe(id)}>{nome}</button>
           ))}
         </div>
@@ -2550,6 +2551,10 @@ export default function Obras() {
         )}
 
         {/* aba serviços */}
+        {abaDetalhe === 'materiais' && (
+          <MateriaisObra obra={detalhe} meuId={usuarios.find(u => u.email && userEmail && u.email.toLowerCase() === userEmail.toLowerCase())?.id || ''} />
+        )}
+
         {abaDetalhe === 'servicos' && (
           <div className={sectionCls}>
             <div className="flex justify-between items-center mb-5 flex-wrap gap-2">

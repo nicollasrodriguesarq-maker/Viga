@@ -52,3 +52,17 @@ export function fatorDesconto(item: any): number {
   const b = brutoItem(item)
   return b > 0 ? liquidoItem(item) / b : 1
 }
+
+// Aplica o desconto geral do orçamento a cada linha de serviço. O último recebe a sobra do arredondamento,
+// para a soma das linhas ficar igual ao total aprovado.
+export function ratearDescontoGeral(valores: number[], pct: any): number[] {
+  const fator = 1 - (parseFloat(pct) || 0) / 100
+  const centavos = (v: number) => Math.round(v * 100) / 100
+  const total = centavos(valores.reduce((a, v) => a + v, 0) * fator)
+  let soma = 0
+  return valores.map((v, i) => {
+    const valor = i === valores.length - 1 ? centavos(total - soma) : centavos(v * fator)
+    soma = centavos(soma + valor)
+    return valor
+  })
+}

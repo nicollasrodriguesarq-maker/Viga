@@ -7,7 +7,7 @@ import { obterMinhasPermissoes, temAcessoModulo } from '../lib/permissoes'
 import SeletorClienteCrm from '../components/SeletorClienteCrm'
 import ResponsavelDoDocumento from '../components/ResponsavelDoDocumento'
 import { rotuloRev, codigoBase, codigoComRev, compararRevisoes, dataBRts } from '../lib/revisoes'
-import { brutoItem, descontoItem, liquidoItem, custoItem, pctDescontoItem, fatorDesconto, tipoDescontoItem } from '../lib/orcamentoCalc'
+import { brutoItem, descontoItem, liquidoItem, custoItem, pctDescontoItem, fatorDesconto, tipoDescontoItem, ratearDescontoGeral } from '../lib/orcamentoCalc'
 import { CLIENTE_CRM_VAZIO, registrarClienteNoCrmInterativo, validarClienteCrm, type ValorClienteCrm } from '../lib/clienteCrm'
 import { CHAVE, prepararAlvo, useAbrirAlvo } from '../lib/abrirAlvo'
 import AnexosOrcamento from '../components/AnexosOrcamento'
@@ -451,8 +451,10 @@ export default function Orcamento() {
 
   // Agrupa orcamento_itens por nome exato de servico e sincroniza obra_servicos.
   // Nunca apaga linha orfa: pode ter valor_realizado/status preenchido manualmente depois.
-  async function sincronizarServicosObra(orcamentoId: string, obraId: string) {
+  async function sincronizarServicosObra(orcamentoId: string, obraId: string, descontoGeral?: number) {
     const itensOrc = await buscar('orcamento_itens', '?orcamento_id=eq.' + orcamentoId)
+    // o desconto geral do orçamento vale também para os serviços da obra (senão a soma passa do contrato)
+    const pct = descontoGeral ?? (await buscar('orcamentos', '?id=eq.' + orcamentoId))[0]?.desconto_percentual
     const grupos = new Map<string, { previsto: number; maoObra: number; material: number; qtd: number; unidade: string; categoria: string }>()
     for (const item of itensOrc) {
       if (!item.servico) continue
@@ -468,9 +470,11 @@ export default function Orcamento() {
     const servicosExistentes = await buscar('obra_servicos', '?obra_id=eq.' + obraId)
     let maxOrdem = Math.max(0, ...servicosExistentes.map((s: any) => s.ordem || 0))
     let criouNovo = false
+    const previstos = ratearDescontoGeral([...grupos.values()].map(g => g.previsto), pct)
+    let indice = 0
     for (const [nome, totais] of grupos) {
       const existente = servicosExistentes.find((s: any) => s.nome === nome)
-      const dados = { valor_previsto: totais.previsto, valor_mao_obra_previsto: totais.maoObra, valor_material_previsto: totais.material, unidade: totais.unidade, quantidade: totais.qtd, categoria: totais.categoria || null }
+      const dados = { valor_previsto: previstos[indice++], valor_mao_obra_previsto: totais.maoObra, valor_material_previsto: totais.material, unidade: totais.unidade, quantidade: totais.qtd, categoria: totais.categoria || null }
       if (existente) await editar('obra_servicos', existente.id, dados)
       else {
         maxOrdem += 1
@@ -1626,6 +1630,7 @@ export default function Orcamento() {
                       <div className="flex items-center gap-1.5">
                         <input type="number" step="0.1" placeholder="0" value={detalhe.desconto_percentual || ''} disabled={!podeEditar}
                           onChange={async e => { const v = parseFloat(e.target.value||'0'); await editar('orcamentos', detalhe.id, { desconto_percentual: v }); setDetalhe({ ...detalhe, desconto_percentual: v }) }}
+                          onBlur={async e => { if (detalhe.obra_id) await sincronizarServicosObra(detalhe.id, detalhe.obra_id, parseFloat(e.target.value || '0') || 0) }}
                           className={inputCls + ' mt-1 text-base font-bold text-error w-20 disabled:opacity-50'} />
                         <span className="text-[11px] text-error font-semibold mt-1">- {fmt(desconto)}</span>
                       </div>

@@ -6,7 +6,7 @@
 //    então clicar de novo não duplica, e depois de uma revisão aprovada dá para "Atualizar";
 //  • a soma dos serviços bate com o valor aprovado (desconto de cada item e desconto geral já aplicados);
 //  • nada é apagado: serviço que saiu do adicional só é avisado, porque pode já ter medição ou pagamento.
-import { liquidoItem } from './orcamentoCalc'
+import { liquidoItem, ratearDescontoGeral } from './orcamentoCalc'
 import { codigoBase } from './revisoes'
 import { calcularDatasOrcamento, ritmoValido } from './prazoObra'
 import { dataParaISO, hojeISO, modoEfetivoCronograma, type ModoCronograma } from './cronograma'
@@ -40,7 +40,6 @@ export interface GrupoServico { nome: string; valor_previsto: number; valor_mao_
 
 // Itens do adicional somados por nome de serviço (o mesmo serviço em dois ambientes vira uma linha só).
 export function agruparItens(orc: any, itens: any[]): GrupoServico[] {
-  const fator = 1 - num(orc.desconto_percentual) / 100
   const mapa = new Map<string, GrupoServico & { liquido: number }>()
   for (const item of itens) {
     if (item.orcamento_id !== orc.id) continue
@@ -56,13 +55,9 @@ export function agruparItens(orc: any, itens: any[]): GrupoServico[] {
     mapa.set(nome, g)
   }
   const grupos = [...mapa.values()]
-  const total = centavos(grupos.reduce((a, g) => a + g.liquido, 0) * fator)
-  let soma = 0
-  return grupos.map(({ liquido, ...g }, i) => {
-    // o último recebe a sobra do arredondamento: a soma das linhas fica igual ao valor aprovado
-    const valor = i === grupos.length - 1 ? centavos(total - soma) : centavos(liquido * fator)
-    soma = centavos(soma + valor)
-    return { ...g, valor_previsto: valor, valor_mao_obra_previsto: centavos(g.valor_mao_obra_previsto), valor_material_previsto: centavos(g.valor_material_previsto), quantidade: Math.round(g.quantidade * 1000) / 1000 }
+  const valores = ratearDescontoGeral(grupos.map(g => g.liquido), orc.desconto_percentual)
+  return grupos.map(({ liquido: _liquido, ...g }, i) => {
+    return { ...g, valor_previsto: valores[i], valor_mao_obra_previsto: centavos(g.valor_mao_obra_previsto), valor_material_previsto: centavos(g.valor_material_previsto), quantidade: Math.round(g.quantidade * 1000) / 1000 }
   })
 }
 

@@ -15,6 +15,7 @@ import { MODOS_CRONOGRAMA, TIPOS_ALTERACAO_CRONOGRAMA, modoEfetivoCronograma, mo
 import { CHAVE, useAbrirAlvo } from '../lib/abrirAlvo'
 import MateriaisObra from '../components/MateriaisObra'
 import AdicionaisObra from '../components/AdicionaisObra'
+import { itensDosAdicionais, servicosDoAdicional } from '../lib/adicionaisServicos'
 import { adicionaisDaObra, somaAdicionaisAprovados, valorDoOrcamento, valorTotalObra } from '../lib/adicionais'
 
 const BASE = 'https://vupjtoeqltzlnplijnzr.supabase.co/rest/v1'
@@ -1945,8 +1946,8 @@ export default function Obras() {
   async function importarItensOrcamentoCronograma(obra: any) {
     const orc = orcamentos.find(o => o.obra_id === obra.id)
     if (!orc) return alert('Esta obra não tem orçamento vinculado.')
-    const itens = orcItens
-      .filter(i => i.orcamento_id === orc.id)
+    const doAdicional = itensDosAdicionais(orcamentos, orcItens, obra.id)
+    const itens = [...orcItens.filter(i => i.orcamento_id === orc.id), ...doAdicional]
       .sort((a, b) => ordemCategoria(a.categoria) - ordemCategoria(b.categoria) || String(a.created_at).localeCompare(String(b.created_at)))
     const atuais = await buscar('cronograma_etapas', '?obra_id=eq.' + obra.id)
     const jaTem = new Set(atuais.map((e: any) => e.orcamento_item_id).filter(Boolean))
@@ -1955,7 +1956,7 @@ export default function Obras() {
     const ultimoFim = atuais.map((e: any) => e.data_fim_prevista).filter(Boolean).sort().pop()
     let inicioISO = obra.data_inicio || hojeISO()
     if (ultimoFim && atuais.length > 0) { const d = new Date(ultimoFim + 'T00:00:00'); d.setDate(d.getDate() + 1); inicioISO = dataParaISO(d) }
-    const calculado = calcularDatasOrcamento(novos, inicioISO, obra.dias_trabalho || 'seg_sex', bancoItens, ritmoValido(obra.ritmo_execucao), orcAmbientes.filter(a => a.orcamento_id === orc.id))
+    const calculado = calcularDatasOrcamento(novos, inicioISO, obra.dias_trabalho || 'seg_sex', bancoItens, ritmoValido(obra.ritmo_execucao), orcAmbientes.filter(a => a.orcamento_id === orc.id || doAdicional.some(i => i.orcamento_id === a.orcamento_id)))
     let ordem = Math.max(0, ...atuais.map((e: any) => e.ordem || 0))
     for (const { item, inicio, fim } of calculado) {
       await criar('cronograma_etapas', {
@@ -2233,6 +2234,9 @@ export default function Obras() {
     const contratoOriginal = parseFloat(detalhe.valor_contrato || 0)
     const totalAdicionais = somaAdicionaisAprovados(orcamentos, detalhe.id)
     const contrato  = valorTotalObra(detalhe, orcamentos)
+    // adicionais aprovados cujos serviços ainda não foram levados para a obra (não entram no custo previsto)
+    const semServicos = adicionaisDaObra(orcamentos, detalhe.id).filter((a: any) => a.status === 'aprovado' && servicosDoAdicional(servicos, a).length === 0)
+      .reduce((t: number, a: any) => t + valorDoOrcamento(a), 0)
     const prevTotal = totalPrevisto(detalhe.id)
     const realTotal = totalRealizado(detalhe.id)
     const svs       = ordenarServicosObra(servicosObra(detalhe.id))
@@ -2558,7 +2562,10 @@ export default function Obras() {
         )}
 
         {/* aba serviços */}
-        {abaDetalhe === 'adicionais' && <AdicionaisObra obra={detalhe} orcamentos={orcamentos} onRecarregar={async () => setOrcamentos(await buscar('orcamentos', '?order=created_at.desc'))} />}
+        {abaDetalhe === 'adicionais' && <AdicionaisObra obra={detalhe} orcamentos={orcamentos} onRecarregar={async () => {
+            const [orc, sv, et, it] = await Promise.all([buscar('orcamentos', '?order=created_at.desc'), buscar('obra_servicos', '?order=created_at'), buscar('cronograma_etapas', '?order=created_at'), buscar('orcamento_itens', '?order=created_at')])
+            setOrcamentos(orc); setServicos(sv); setEtapas(et); setOrcItens(it)
+          }} />}
 
         {abaDetalhe === 'materiais' && (
           <MateriaisObra obra={detalhe} meuId={usuarios.find(u => u.email && userEmail && u.email.toLowerCase() === userEmail.toLowerCase())?.id || ''} />
@@ -2792,7 +2799,7 @@ export default function Obras() {
           const hojeDentro = !!(inicioObra && fimObra && new Date() >= inicioObra && new Date() <= fimObra)
           const hojeStr = hojeISO()
           const itensOrcFaltando = modoCron === 'orcamento' && orcVinculadoCron
-            ? orcItens.filter(i => i.orcamento_id === orcVinculadoCron.id && !etapasObra.some(e => e.orcamento_item_id === i.id)).length : 0
+            ? [...orcItens.filter(i => i.orcamento_id === orcVinculadoCron.id), ...itensDosAdicionais(orcamentos, orcItens, detalhe.id)].filter(i => !etapasObra.some(e => e.orcamento_item_id === i.id)).length : 0
           return (
           <div className={sectionCls}>
             <div className="flex justify-between items-start mb-5 flex-wrap gap-2">
@@ -2996,7 +3003,7 @@ export default function Obras() {
                     <div className="flex flex-col gap-2 text-sm">
                       <div className="flex justify-between"><span className="text-on-surface-variant">Custo Previsto</span><span className="font-semibold text-on-surface">{moeda(prevTotal)}</span></div>
                       <div className="flex justify-between"><span className="text-on-surface-variant">Lucro Previsto</span><span className={`font-semibold ${lucroPrevisto >= 0 ? 'text-primary-container' : 'text-error'}`}>{moeda(lucroPrevisto)}</span></div>
-                      {totalAdicionais > 0 && <div className="text-[11px] text-on-surface-variant">Inclui {moeda(totalAdicionais)} de adicionais; o custo previsto considera só os serviços cadastrados na obra.</div>}
+                      {semServicos > 0 && <div className="text-[11px] text-on-surface-variant">{moeda(semServicos)} em adicionais ainda sem serviços na obra: use “Levar serviços para a obra” na aba Adicionais.</div>}
                       <div className="flex justify-between"><span className="text-on-surface-variant">Pago a Fornecedores</span><span className="font-semibold text-error">{moeda(pagoFornecedores)}</span></div>
                       <div className="flex justify-between border-t border-outline-variant pt-2"><span className="text-on-surface-variant">Falta Pagar</span><span className="font-bold text-on-surface">{moeda(faltaPagar)}</span></div>
                     </div>

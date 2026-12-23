@@ -8,6 +8,7 @@ import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permisso
 import { CHAVE, prepararAlvo, useAbrirAlvo } from '../../lib/abrirAlvo'
 import MateriaisObra from '../../components/MateriaisObra'
 import AdicionaisObra from '../../components/AdicionaisObra'
+import { itensDosAdicionais, servicosDoAdicional } from '../../lib/adicionaisServicos'
 import { adicionaisDaObra, somaAdicionaisAprovados, valorDoOrcamento, valorTotalObra } from '../../lib/adicionais'
 import { calcularAbatimento, modoAbatimentoDe, type ModoAbatimento } from '../../lib/medicoesCalc'
 import { calcularDatasOrcamento, ritmoValido } from '../../lib/prazoObra'
@@ -845,8 +846,8 @@ export default function ObrasMobile() {
   async function importarItensOrcamentoCronograma(obra: any) {
     const orc = orcamentos.find(o => o.obra_id === obra.id)
     if (!orc) return alert('Esta obra não tem orçamento vinculado.')
-    const itens = orcItens
-      .filter(i => i.orcamento_id === orc.id)
+    const doAdicional = itensDosAdicionais(orcamentos, orcItens, obra.id)
+    const itens = [...orcItens.filter(i => i.orcamento_id === orc.id), ...doAdicional]
       .sort((a, b) => ordemCategoria(a.categoria) - ordemCategoria(b.categoria) || String(a.created_at).localeCompare(String(b.created_at)))
     const atuais = await buscar('cronograma_etapas', '?obra_id=eq.' + obra.id)
     const jaTem = new Set(atuais.map((e: any) => e.orcamento_item_id).filter(Boolean))
@@ -855,7 +856,7 @@ export default function ObrasMobile() {
     const ultimoFim = atuais.map((e: any) => e.data_fim_prevista).filter(Boolean).sort().pop()
     let inicioISO = obra.data_inicio || hojeISO()
     if (ultimoFim && atuais.length > 0) { const d = new Date(ultimoFim + 'T00:00:00'); d.setDate(d.getDate() + 1); inicioISO = dataParaISO(d) }
-    const ambientesOrc = await buscar('orcamento_ambientes', '?orcamento_id=eq.' + orc.id)
+    const ambientesOrc = await buscar('orcamento_ambientes', '?orcamento_id=in.(' + [...new Set([orc.id, ...doAdicional.map(i => i.orcamento_id)])].join(',') + ')')
     const calculado = calcularDatasOrcamento(novos, inicioISO, obra.dias_trabalho || 'seg_sex', bancoItens, ritmoValido(obra.ritmo_execucao), ambientesOrc)
     let ordem = Math.max(0, ...atuais.map((e: any) => e.ordem || 0))
     for (const { item, inicio, fim } of calculado) {
@@ -1981,7 +1982,10 @@ export default function ObrasMobile() {
 
           {aba === 'materiais' && <MateriaisObra obra={detalhe} meuId={meuId} />}
 
-          {aba === 'adicionais' && <AdicionaisObra obra={detalhe} orcamentos={orcamentos} onRecarregar={async () => setOrcamentos(await buscar('orcamentos', '?order=created_at.desc'))} />}
+          {aba === 'adicionais' && <AdicionaisObra obra={detalhe} orcamentos={orcamentos} onRecarregar={async () => {
+            const [orc, sv, et, it] = await Promise.all([buscar('orcamentos', '?order=created_at.desc'), buscar('obra_servicos', '?order=created_at'), buscar('cronograma_etapas', '?order=created_at'), buscar('orcamento_itens', '?order=created_at')])
+            setOrcamentos(orc); setServicos(sv); setEtapas(et); setOrcItens(it)
+          }} />}
 
           {aba === 'servicos' && (
             <div className="flex flex-col gap-3">
@@ -2238,7 +2242,7 @@ export default function ObrasMobile() {
             const hojeDentro = !!(inicioObra && fimObra && new Date() >= inicioObra && new Date() <= fimObra)
             const hojeStr = hojeISO()
             const itensOrcFaltando = modoCron === 'orcamento' && orcVinculadoCron
-              ? orcItens.filter(i => i.orcamento_id === orcVinculadoCron.id && !etapasObra.some(e => e.orcamento_item_id === i.id)).length : 0
+              ? [...orcItens.filter(i => i.orcamento_id === orcVinculadoCron.id), ...itensDosAdicionais(orcamentos, orcItens, detalhe.id)].filter(i => !etapasObra.some(e => e.orcamento_item_id === i.id)).length : 0
             return (
               <div className="flex flex-col gap-3">
                 <div className="text-[12px] text-on-surface-variant">Modo: <b className="text-on-surface">{modoInfo.icone} {modoInfo.titulo}</b></div>

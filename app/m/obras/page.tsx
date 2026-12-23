@@ -7,6 +7,8 @@ import { arred2 } from '../../lib/datas'
 import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permissoes'
 import { CHAVE, prepararAlvo, useAbrirAlvo } from '../../lib/abrirAlvo'
 import MateriaisObra from '../../components/MateriaisObra'
+import AdicionaisObra from '../../components/AdicionaisObra'
+import { adicionaisDaObra, somaAdicionaisAprovados, valorDoOrcamento, valorTotalObra } from '../../lib/adicionais'
 import { calcularAbatimento, modoAbatimentoDe, type ModoAbatimento } from '../../lib/medicoesCalc'
 import { calcularDatasOrcamento, ritmoValido } from '../../lib/prazoObra'
 import { MODOS_CRONOGRAMA, TIPOS_ALTERACAO_CRONOGRAMA, modoEfetivoCronograma, montarLinhasCronograma, ordenarLinhasCronograma, statusVisualEtapa, ultimoMotivoEtapa, htmlSecaoCronogramaPDF, hojeISO, dataParaISO, type LinhaCronograma } from '../../lib/cronograma'
@@ -1041,7 +1043,9 @@ export default function ObrasMobile() {
     const nomeEmpresa = cfg.nome_empresa || 'VIGA'
     const custos = custosObra(obra.id)
     const receitas = receitasObra(obra.id)
-    const contrato = parseFloat(obra.valor_contrato || 0)
+    const contrato = valorTotalObra(obra, orcamentos)
+    const contratoOriginal = parseFloat(obra.valor_contrato || 0)
+    const adicionaisPdf = adicionaisDaObra(orcamentos, obra.id).filter((o: any) => o.status === 'aprovado')
     const margem = obra.gerenciamento ? receitas : receitas - custos
     const margemPrevistaPct = contrato > 0 ? (obra.gerenciamento ? (receitas / contrato) * 100 : ((contrato - custos) / contrato) * 100) : 0
 
@@ -1253,7 +1257,7 @@ export default function ObrasMobile() {
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:20px">
         <div class="card">
           <span style="font-size:9px;color:#869391;text-transform:uppercase">Valor de Contrato</span>
-          <p style="font-size:18px;font-weight:700;margin-top:4px">${moeda(contrato)}</p>
+          <p style="font-size:18px;font-weight:700;margin-top:4px">${moeda(contrato)}</p>${adicionaisPdf.length ? `<p style="font-size:9px;margin-top:4px;line-height:1.5">Contrato original ${moeda(contratoOriginal)}${adicionaisPdf.map((a: any) => `<br>+ ${String(a.titulo_adicional || a.codigo).replace(/</g, '&lt;')}: ${moeda(valorDoOrcamento(a))}`).join('')}</p>` : ''}
         </div>
         <div class="card">
           <span style="font-size:9px;color:#869391;text-transform:uppercase">Custo Total Atual</span>
@@ -1637,7 +1641,7 @@ export default function ObrasMobile() {
     const chaveGrupoAtual = medicaoAtiva.tipo === 'cliente' ? '__cliente__' : (medicaoAtiva.fornecedor || '—')
     const medicoesGrupoAtual = medicoes.filter(m => m.obra_id === detalhe.id && (chaveGrupoAtual === '__cliente__' ? m.tipo === 'cliente' : m.fornecedor === chaveGrupoAtual)).sort((a, b) => a.data < b.data ? -1 : 1)
     const grupoAtual = { tipo: (medicaoAtiva.tipo === 'cliente' ? 'cliente' : 'fornecedor') as 'cliente' | 'fornecedor', fornecedor: medicaoAtiva.tipo === 'cliente' ? null : medicaoAtiva.fornecedor, medicoes: medicoesGrupoAtual }
-    const previstoGrupoAtual = medicaoAtiva.tipo === 'cliente' ? parseFloat(detalhe.valor_contrato || 0) : itensFiltrados.reduce((a, s) => a + parseFloat(s.valor_previsto || 0), 0)
+    const previstoGrupoAtual = medicaoAtiva.tipo === 'cliente' ? valorTotalObra(detalhe, orcamentos) : itensFiltrados.reduce((a, s) => a + parseFloat(s.valor_previsto || 0), 0)
     // Adiantamento: valor fixo definido na criação, sem itens por serviço — a tela mostra só
     // o valor e as ações de pagamento/PDF, em vez da tabela de preenchimento item a item.
     const ehAdiantamento = medicaoAtiva.valor_adiantamento != null
@@ -1871,7 +1875,8 @@ export default function ObrasMobile() {
   if (detalhe && tela === 'detalhe') {
     const custos = custosObra(detalhe.id)
     const receitas = receitasObra(detalhe.id)
-    const contrato = parseFloat(detalhe.valor_contrato || 0)
+    const totalAdicionais = somaAdicionaisAprovados(orcamentos, detalhe.id)
+    const contrato = valorTotalObra(detalhe, orcamentos)
     const prevTotal = totalPrevisto(detalhe.id)
     const margem = detalhe.gerenciamento ? receitas : receitas - custos
     const svs = ordenarServicosObra(servicosObra(detalhe.id))
@@ -1916,7 +1921,7 @@ export default function ObrasMobile() {
 
           <div className="grid grid-cols-2 gap-2.5">
             {([
-              ['Contrato', moeda(contrato), 'text-primary'],
+              [totalAdicionais > 0 ? 'Total c/ adicionais' : 'Contrato', moeda(contrato), 'text-primary'],
               ['Recebido', moeda(receitas), 'text-primary-container'],
               [detalhe.gerenciamento ? 'Custos (do Cliente)' : 'Custos Reais', moeda(custos), 'text-error'],
               ['Margem Atual', moeda(margem), margem >= 0 ? 'text-primary-container' : 'text-error'],
@@ -1929,7 +1934,7 @@ export default function ObrasMobile() {
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {[['resumo', '📋 Resumo'], ['visitas', '📷 Visitas'], ['medicoes', '📐 Medições'], ['servicos', '🔧 Serviços'], ['materiais', '🧱 Materiais'], ['cronograma', '📅 Cronograma'], ['funcionarios', '🪪 Funcionários'], ['nf', '🧾 NF']].map(([id, nome]) => (
+            {[['resumo', '📋 Resumo'], ['visitas', '📷 Visitas'], ['medicoes', '📐 Medições'], ['servicos', '🔧 Serviços'], ['materiais', '🧱 Materiais'], ['adicionais', '➕ Adicionais'], ['cronograma', '📅 Cronograma'], ['funcionarios', '🪪 Funcionários'], ['nf', '🧾 NF']].map(([id, nome]) => (
               <button key={id} onClick={() => setAba(id)}
                 className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold border ${aba === id ? 'bg-primary/10 text-primary border-primary/30' : 'bg-surface-container text-on-surface-variant border-outline-variant'}`}>
                 {nome}
@@ -1946,6 +1951,7 @@ export default function ObrasMobile() {
                 ['Previsão Término', detalhe.data_previsao || '—'],
                 ['Serviços Cadastrados', svs.length + ' serviço(s)'],
                 ['Previsto Serviços', moeda(prevTotal)],
+                ...(totalAdicionais > 0 ? [['Contrato original', moeda(parseFloat(detalhe.valor_contrato || 0))], ['Adicionais aprovados', '+ ' + moeda(totalAdicionais)]] : []),
               ] as [string, string][]).map(([l, v]) => (
                 <div key={l} className="flex justify-between text-sm border-b border-outline-variant pb-2 last:border-0 last:pb-0">
                   <span className="text-on-surface-variant">{l}</span>
@@ -1974,6 +1980,8 @@ export default function ObrasMobile() {
           )}
 
           {aba === 'materiais' && <MateriaisObra obra={detalhe} meuId={meuId} />}
+
+          {aba === 'adicionais' && <AdicionaisObra obra={detalhe} orcamentos={orcamentos} onRecarregar={async () => setOrcamentos(await buscar('orcamentos', '?order=created_at.desc'))} />}
 
           {aba === 'servicos' && (
             <div className="flex flex-col gap-3">

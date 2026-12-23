@@ -132,7 +132,8 @@ export async function atualizarPropostaDoLead(leadId: string, novaEtapa: string)
     else if (novaEtapa === 'fechado_perdido') alvo = 'reprovado'
     if (!alvo) return null
     // só a proposta vigente (as revisões antigas são histórico e não mudam de status)
-    const orcs = await get('orcamentos', `?crm_lead_id=eq.${leadId}&revisao_de=is.null&select=id,codigo,status,total_geral`)
+    // adicionais de obra ficam de fora: cada um só é aprovado quando o cliente aprova aquele adicional
+    const orcs = (await get('orcamentos', `?crm_lead_id=eq.${leadId}&revisao_de=is.null&select=*`)).filter((o: any) => !o.adicional_obra_id)
     const mudadas: string[] = []
     // o lead acompanha o valor da proposta vinculada (e a data de envio, se ainda não tinha)
     const total = orcs.map(o => Number(o.total_geral) || 0).reduce((a, b) => a + b, 0)

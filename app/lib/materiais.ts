@@ -188,6 +188,8 @@ export const tamanhoLegivel = (b?: number | null) => (!b ? '' : b < 1024 * 1024 
 // Não duplica o que já está na lista (mesmo nome e unidade).
 export async function importarMateriaisDoOrcamento(obraId: string, existentes: Material[], usuarioId: string | null): Promise<{ adicionados: number; jaExistiam: number; semOrcamento: boolean }> {
   const orcs = await ler('orcamentos', `?obra_id=eq.${obraId}&revisao_de=is.null&select=id`)
+  // adicionais aprovados também viram compra (antes do SQL dos adicionais, a consulta falha e é ignorada)
+  try { orcs.push(...await ler('orcamentos', `?adicional_obra_id=eq.${obraId}&revisao_de=is.null&status=eq.aprovado&select=id`)) } catch { /* sem adicionais */ }
   if (orcs.length === 0) return { adicionados: 0, jaExistiam: 0, semOrcamento: true }
   const itens = await ler('orcamento_itens', `?orcamento_id=in.(${orcs.map(o => o.id).join(',')})&select=id,quantidade,categoria`)
   const comps = itens.length ? await ler('orcamento_itens_composicao', `?orcamento_item_id=in.(${itens.map(i => i.id).join(',')})&select=orcamento_item_id,material_nome,quantidade,unidade,preco_unitario&limit=5000`) : []

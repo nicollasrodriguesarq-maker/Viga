@@ -1,6 +1,7 @@
 import { SUPABASE_URL, lerSessao, sbJson, serviceKey, tokenDoRequest } from '../_shared'
 import { modoEfetivoCronograma, montarLinhasCronograma, ordenarLinhasCronograma, ordemCategoriaPadrao, statusVisualEtapa } from '../../../lib/cronograma'
 import { baseParaMedicao, calcularMedicoes, chaveGrupoMedicao } from '../../../lib/medicoesCalc'
+import { valorDoOrcamento } from '../../../lib/adicionais'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SEM_CACHE = { 'Cache-Control': 'no-store' }
@@ -78,7 +79,14 @@ export async function GET(req: Request) {
   const lancMed = idsLanc.length ? await sbJson<any[]>(`lancamentos?id=in.(${idsLanc.join(',')})&select=id,data,valor,status,data_vencimento,data_pagamento`) : []
   const lancPorId = new Map(lancMed.map(l => [l.id, l]))
 
-  const contrato = num(obra.valor_contrato)
+  // Adicionais APROVADOS somam ao valor contratado (os não aprovados não aparecem para o cliente).
+  let adicionais: { id: string; titulo: string; valor: number }[] = []
+  try {
+    const ads = await sbJson<any[]>(`orcamentos?adicional_obra_id=eq.${obraId}&revisao_de=is.null&status=eq.aprovado&select=id,titulo_adicional,total_geral,desconto_percentual&order=created_at`)
+    adicionais = ads.map(o => ({ id: o.id, titulo: o.titulo_adicional || 'Orçamento adicional', valor: valorDoOrcamento(o) }))
+  } catch { /* função ainda não ativada no banco */ }
+  const contratoOriginal = num(obra.valor_contrato)
+  const contrato = contratoOriginal + adicionais.reduce((a, x) => a + x.valor, 0)
   const chaves = Array.from(new Set(medicoes.map(chaveGrupoMedicao))).sort((a, b) => a === '__cliente__' ? -1 : b === '__cliente__' ? 1 : a.localeCompare(b))
   const acumServico = new Map<string, { acum: number; base: number }>() // progresso físico por serviço
 
@@ -163,7 +171,7 @@ export async function GET(req: Request) {
   const pagoTerceiros = terceiros.reduce((a, t) => a + t.pago, 0)
   const financeiro = {
     gerenciamento,
-    contrato, pago, a_pagar: Math.max(contrato - pago, 0),
+    contrato, contrato_original: contratoOriginal, adicionais, pago, a_pagar: Math.max(contrato - pago, 0),
     pagamentos: entradas.map(e => ({ id: e.id, data: e.status === 'pago' ? (e.data_pagamento || e.data) : (e.data_vencimento || e.data), descricao: e.descricao, valor: num(e.valor), status: e.status === 'pago' ? 'pago' : 'pendente', forma_pagamento: e.forma_pagamento || null })),
     terceiros,
     // visão macro da obra (só gerenciamento): honorários nossos + contratos com terceiros

@@ -7,6 +7,8 @@ import { calcularPrazoProposta, ritmoValido } from '../../lib/prazoObra'
 import { obterMinhasPermissoesApp, temAcessoModuloApp } from '../../lib/permissoes'
 import { CHAVE, prepararAlvo, useAbrirAlvo } from '../../lib/abrirAlvo'
 import { rotuloRev, codigoComRev } from '../../lib/revisoes'
+import AnexosOrcamento from '../../components/AnexosOrcamento'
+import { carregarSolicitacoesAprovadas } from '../../lib/adicionais'
 import { brutoItem, descontoItem, liquidoItem, pctDescontoItem, fatorDesconto, tipoDescontoItem } from '../../lib/orcamentoCalc'
 
 const BASE = 'https://vupjtoeqltzlnplijnzr.supabase.co/rest/v1'
@@ -71,10 +73,14 @@ export default function OrcamentoMobile() {
   const [mostrarRegimeProposta, setMostrarRegimeProposta] = useState(false)
   const [regimeProposta, setRegimeProposta] = useState('seg_sex')
   const [observacaoProposta, setObservacaoProposta] = useState('')
+  const [eu, setEu] = useState<{ id: string; admin: boolean; liberados: string[] } | null>(null) // para saber se pode anexar arquivos
 
   useEffect(() => {
     if (typeof window !== 'undefined' && !localStorage.getItem('viga_token')) { window.location.href = '/'; return }
-    obterMinhasPermissoesApp().then(perm => { if (!temAcessoModuloApp(perm, 'orcamento')) window.location.href = '/m' })
+    obterMinhasPermissoesApp().then(async perm => {
+      if (!temAcessoModuloApp(perm, 'orcamento')) { window.location.href = '/m'; return }
+      if (perm) setEu({ id: perm.id, admin: perm.role === 'admin', liberados: await carregarSolicitacoesAprovadas(perm.id) })
+    })
     carregar()
   }, [])
 
@@ -97,7 +103,7 @@ export default function OrcamentoMobile() {
 
 
   function abrirRegimeProposta(orc: any) {
-    const obraVinculada = obras.find(o => o.id === orc.obra_id)
+    const obraVinculada = obras.find(o => o.id === (orc.obra_id || orc.adicional_obra_id))
     setRegimeProposta(obraVinculada?.dias_trabalho || 'seg_sex')
     setObservacaoProposta('')
     setMostrarRegimeProposta(true)
@@ -365,10 +371,10 @@ export default function OrcamentoMobile() {
     }
 
     const prazoDias = calcularPrazoProposta(itensDoOrc, bancoItens, regimeProposta, ritmoValido(detalhe.ritmo_execucao), new Date(), ambientes.filter(a => a.orcamento_id === detalhe.id)).prazoDias
-    const obraNome = obras.find(o => o.id === detalhe.obra_id)?.nome
+    const obraNome = obras.find(o => o.id === (detalhe.obra_id || detalhe.adicional_obra_id))?.nome
 
     const paginas =
-      paginaCapaInversa(obraNome || detalhe.cliente_nome, detalhe.tipo_execucao === 'projeto' ? 'Projeto' : 'Proposta de Obra', detalhe.cliente_nome, detalhe.endereco, new Date().toLocaleDateString('pt-BR'), parseInt(detalhe.validade_dias || '30'), cfg, origin, detalhe.contato_nome, rotuloRev(detalhe.revisao)) +
+      paginaCapaInversa(obraNome || detalhe.cliente_nome, detalhe.adicional_obra_id ? 'Orçamento Adicional' : detalhe.tipo_execucao === 'projeto' ? 'Projeto' : 'Proposta de Obra', detalhe.cliente_nome, detalhe.endereco, new Date().toLocaleDateString('pt-BR'), parseInt(detalhe.validade_dias || '30'), cfg, origin, detalhe.contato_nome, rotuloRev(detalhe.revisao)) +
       paginaHistoriaInversa(cfg) +
       paginaDivisorPortfolio(cfg) +
       paginasPortfolioInverso(origin, cfg) +
@@ -531,6 +537,7 @@ export default function OrcamentoMobile() {
               <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-on-surface-variant/10 text-on-surface-variant border-on-surface-variant/20">🔒 Somente leitura</span>
             </div>
             <div className="text-headline-sm font-headline text-on-surface">{detalhe.cliente_nome}</div>
+            {detalhe.adicional_obra_id && <div className="text-[12px] font-semibold text-primary">➕ Adicional{detalhe.titulo_adicional ? ': ' + detalhe.titulo_adicional : ''} · {obras.find(o => o.id === detalhe.adicional_obra_id)?.nome || 'obra'}</div>}
             {detalhe.contato_nome && <div className="text-body-sm text-on-surface-variant">A/C: {detalhe.contato_nome}</div>}
             {detalhe.endereco && <div className="text-body-sm text-on-surface-variant">📍 {detalhe.endereco}</div>}
             <span className="text-[11px] font-semibold text-on-surface-variant uppercase">{STATUS_ORC[detalhe.status] || detalhe.status}</span>
@@ -540,6 +547,9 @@ export default function OrcamentoMobile() {
             <button className={btnPrimaryCls} onClick={() => gerarPDF(detalhe)}>🖨️ Gerar Proposta PDF</button>
             <button className={btnSecondaryCls} onClick={() => abrirRegimeProposta(detalhe)}>📄 Proposta Completa</button>
           </div>
+
+          <AnexosOrcamento orcamentoId={detalhe.revisao_de || detalhe.id} levantamentoId={detalhe.levantamento_id} meuId={eu?.id || ''}
+            podeEditar={!!eu && !detalhe.revisao_de && (eu.admin || detalhe.criado_por == null || detalhe.criado_por === eu.id || eu.liberados.includes(detalhe.id))} />
 
           {mostrarRegimeProposta && (
             <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[1000] p-4" onClick={e => e.target === e.currentTarget && setMostrarRegimeProposta(false)}>
@@ -647,6 +657,7 @@ export default function OrcamentoMobile() {
             <div className="flex justify-between items-start gap-2">
               <div className="min-w-0">
                 <div className="font-bold text-on-surface text-sm truncate">{o.cliente_nome}</div>
+                {o.adicional_obra_id && <div className="text-[11px] font-semibold text-primary truncate">➕ Adicional{o.titulo_adicional ? ': ' + o.titulo_adicional : ''}</div>}
                 <div className="text-[11px] text-on-surface-variant truncate">{o.codigo}{(o.revisao || 0) > 0 ? ' · ' + rotuloRev(o.revisao) : ''}{o.endereco ? ' · ' + o.endereco : ''}</div>
               </div>
               <span className="text-[10px] font-semibold text-on-surface-variant uppercase shrink-0">{STATUS_ORC[o.status] || o.status}</span>

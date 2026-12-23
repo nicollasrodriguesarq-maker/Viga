@@ -7,6 +7,7 @@ import { CHAVE, useAbrirAlvo } from '../lib/abrirAlvo'
 import { hojeISO, somarDiasISO, somarMesesISO, arred2, dividirParcelas, dataBR } from '../lib/datas'
 import { calcularPeriodo, dataEfetiva, ehMovInvestimento, lancamentosDaEmpresa, CAT_APORTE, CAT_RESGATE, CAT_FATURA } from '../lib/financeiroCalc'
 import { agruparFaturas, vencimentoDaFatura } from '../lib/faturasCartao'
+import { buscarSomaAdicionais } from '../lib/adicionais'
 
 const SUPABASE_URL = 'https://vupjtoeqltzlnplijnzr.supabase.co'
 // Chave pública (anon): o acesso real é decidido pelo token do usuário, injetado em lib/authFetch.ts.
@@ -319,6 +320,7 @@ export default function Financeiro() {
   const [cartoes, setCartoes] = useState<any[]>([])
   const [gastosCartao, setGastosCartao] = useState<any[]>([])
   const [obras, setObras] = useState<any[]>([])
+  const [adicionais, setAdicionais] = useState<Record<string, number>>({}) // adicionais aprovados por obra
   const [obraDetalhe, setObraDetalhe] = useState<any>(null)
   const [servicosObra, setServicosObra] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -386,6 +388,7 @@ export default function Financeiro() {
         getTudo('investimentos','?order=data.desc,id'),
       ])
       setContas(c); setCartoes(ca); setGastosCartao(g); setObras(o); setServicosObra(sv); setInvestimentos(inv)
+      buscarSomaAdicionais().then(setAdicionais)
       // Trava contra chamadas concorrentes de carregar() — sem isso, duas execuções em paralelo
       // veriam o mesmo "mês faltando" e cada uma criaria sua própria cópia da recorrência.
       let criouRecorrente = false
@@ -988,7 +991,7 @@ export default function Financeiro() {
     const receitas = getReceitasObra(obraDetalhe.id)
     const recebido = getRecebidoObra(obraDetalhe.id)
     const custos   = getCustosObra(obraDetalhe.id)
-    const contrato = num(obraDetalhe.valor_contrato)
+    const contrato = num(obraDetalhe.valor_contrato) + (adicionais[obraDetalhe.id] || 0)
     // Gerenciamento: custo é do cliente, não da Inverso — margem é só a taxa recebida.
     const margem   = obraDetalhe.gerenciamento ? receitas : receitas - custos
     const pctC     = contrato > 0 ? Math.min(((obraDetalhe.gerenciamento ? receitas : custos)/contrato)*100, 100) : 0
@@ -1386,7 +1389,7 @@ export default function Financeiro() {
             {obras.map(obra=>{
               const custos = getCustosObra(obra.id)
               const receitas = getReceitasObra(obra.id)
-              const contrato = num(obra.valor_contrato)
+              const contrato = num(obra.valor_contrato) + (adicionais[obra.id] || 0)
               const margem = obra.gerenciamento ? receitas : receitas - custos
               const pctO = contrato>0?Math.min(((obra.gerenciamento ? receitas : custos)/contrato)*100,100):0
               return (

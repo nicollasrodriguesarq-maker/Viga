@@ -426,6 +426,12 @@ export default function PortalCliente() {
                     <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3"><div className="text-[10px] text-on-surface-variant uppercase">Já pago</div><div className="text-xl font-bold text-primary-container" data-testid="fin-pago">{moeda(fin.pago)}</div></div>
                     <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3"><div className="text-[10px] text-on-surface-variant uppercase">Saldo a pagar</div><div className="text-xl font-bold text-tertiary" data-testid="fin-saldo">{moeda(fin.a_pagar)}</div></div>
                   </div>
+                  {fin.adicionais?.length > 0 && (
+                    <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3 mb-4 text-sm" data-testid="portal-adicionais">
+                      <div className="flex justify-between gap-3"><span className="text-on-surface-variant">Contrato original</span><span>{moeda(fin.contrato_original)}</span></div>
+                      {fin.adicionais.map((a: any) => <div key={a.id} className="flex justify-between gap-3 mt-1"><span className="text-on-surface-variant">+ {a.titulo}</span><span className="shrink-0">{moeda(a.valor)}</span></div>)}
+                    </div>
+                  )}
                   <div className="text-[11px] font-bold text-on-surface-variant uppercase mb-1">{fin.gerenciamento ? `Pagamentos feitos à ${dados.empresa?.nome_empresa || 'Inverso'}` : 'Seus pagamentos'}</div>
                   {tabelaPagamentos(fin.pagamentos, 'Nenhum pagamento registrado ainda.')}
                 </div>

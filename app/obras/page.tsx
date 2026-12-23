@@ -14,6 +14,8 @@ import { calcularDatasOrcamento, ritmoValido } from '../lib/prazoObra'
 import { MODOS_CRONOGRAMA, TIPOS_ALTERACAO_CRONOGRAMA, modoEfetivoCronograma, montarLinhasCronograma, ordenarLinhasCronograma, statusVisualEtapa, ultimoMotivoEtapa, htmlSecaoCronogramaPDF, hojeISO, dataParaISO, type LinhaCronograma, type ModoCronograma } from '../lib/cronograma'
 import { CHAVE, useAbrirAlvo } from '../lib/abrirAlvo'
 import MateriaisObra from '../components/MateriaisObra'
+import AdicionaisObra from '../components/AdicionaisObra'
+import { adicionaisDaObra, somaAdicionaisAprovados, valorDoOrcamento, valorTotalObra } from '../lib/adicionais'
 
 const BASE = 'https://vupjtoeqltzlnplijnzr.supabase.co/rest/v1'
 const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1cGp0b2VxbHR6bG5wbGlqbnpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2NTE4MzIsImV4cCI6MjA5NTIyNzgzMn0.gPSHIeM_dFQ_dmR1Ui1GSDLTVkFny2LDe2YtASapgPQ'
@@ -1313,7 +1315,9 @@ export default function Obras() {
     const nomeEmpresa = cfg.nome_empresa || 'VIGA'
     const custos = custosObra(obra.id)
     const receitas = receitasObra(obra.id)
-    const contrato = parseFloat(obra.valor_contrato || 0)
+    const contrato = valorTotalObra(obra, orcamentos)
+    const contratoOriginal = parseFloat(obra.valor_contrato || 0)
+    const adicionaisPdf = adicionaisDaObra(orcamentos, obra.id).filter((o: any) => o.status === 'aprovado')
     // Gerenciamento: o custo do fornecedor é do cliente, não da Inverso — margem = receita
     // da taxa de gerenciamento, sem subtrair um custo que não é dela (mesma lógica da tela).
     const margem = obra.gerenciamento ? receitas : receitas - custos
@@ -1528,7 +1532,7 @@ export default function Obras() {
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:20px">
         <div class="card">
           <span style="font-size:9px;color:#869391;text-transform:uppercase">Valor de Contrato</span>
-          <p style="font-size:18px;font-weight:700;margin-top:4px">${moeda(contrato)}</p>
+          <p style="font-size:18px;font-weight:700;margin-top:4px">${moeda(contrato)}</p>${adicionaisPdf.length ? `<p style="font-size:9px;margin-top:4px;line-height:1.5">Contrato original ${moeda(contratoOriginal)}${adicionaisPdf.map((a: any) => `<br>+ ${String(a.titulo_adicional || a.codigo).replace(/</g, '&lt;')}: ${moeda(valorDoOrcamento(a))}`).join('')}</p>` : ''}
         </div>
         <div class="card">
           <span style="font-size:9px;color:#869391;text-transform:uppercase">Custo Total Atual</span>
@@ -2226,7 +2230,9 @@ export default function Obras() {
   if (detalhe) {
     const custos    = custosObra(detalhe.id)
     const receitas  = receitasObra(detalhe.id)
-    const contrato  = parseFloat(detalhe.valor_contrato || 0)
+    const contratoOriginal = parseFloat(detalhe.valor_contrato || 0)
+    const totalAdicionais = somaAdicionaisAprovados(orcamentos, detalhe.id)
+    const contrato  = valorTotalObra(detalhe, orcamentos)
     const prevTotal = totalPrevisto(detalhe.id)
     const realTotal = totalRealizado(detalhe.id)
     const svs       = ordenarServicosObra(servicosObra(detalhe.id))
@@ -2308,7 +2314,7 @@ export default function Obras() {
         {/* cards financeiros */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-lg">
           {([
-            ['Contrato', moeda(contrato), 'text-primary'],
+            [totalAdicionais > 0 ? 'Valor total (com adicionais)' : 'Contrato', moeda(contrato), 'text-primary'],
             ['Recebido + medido', moeda(receitas), 'text-primary-container'],
             [detalhe.gerenciamento ? 'Custos (do Cliente)' : 'Custos Reais', moeda(custos), 'text-error'],
             ['Margem Atual', moeda(margem), margem >= 0 ? 'text-primary-container' : 'text-error'],
@@ -2397,7 +2403,7 @@ export default function Obras() {
 
         {/* abas */}
         <div className="flex gap-2 mb-lg flex-wrap">
-          {([['resumo', '📋 Resumo'], ['equipe', '👷 Equipe'], ['funcionarios', '🪪 Funcionários'], ['servicos', '🔧 Serviços'], ['materiais', '🧱 Materiais'], ['lancamentos', '💰 Lançamentos'], ['cartao', '💳 Cartão'], ['cronograma', '📅 Cronograma'], ['medicoes', '📐 Medições'], ['visitas', '📷 Visitas']] as [string, string][]).map(([id, nome]) => (
+          {([['resumo', '📋 Resumo'], ['equipe', '👷 Equipe'], ['funcionarios', '🪪 Funcionários'], ['servicos', '🔧 Serviços'], ['materiais', '🧱 Materiais'], ['adicionais', '➕ Adicionais'], ['lancamentos', '💰 Lançamentos'], ['cartao', '💳 Cartão'], ['cronograma', '📅 Cronograma'], ['medicoes', '📐 Medições'], ['visitas', '📷 Visitas']] as [string, string][]).map(([id, nome]) => (
             <button key={id} className={abaDetalhe === id ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe(id)}>{nome}</button>
           ))}
         </div>
@@ -2413,6 +2419,7 @@ export default function Obras() {
                 ['PREVISÃO TÉRMINO', detalhe.data_previsao ? (dataBR(detalhe.data_previsao) + (atrasada ? ' ⚠️' : '')) : '—'],
                 ['ENDEREÇO', detalhe.endereco || '—'],
                 ['SERVIÇOS CADASTRADOS', svs.length + ' serviço(s)'],
+                ...(totalAdicionais > 0 ? [['CONTRATO ORIGINAL', moeda(contratoOriginal)], ['ADICIONAIS APROVADOS', '+ ' + moeda(totalAdicionais)]] : []),
                 ['LANÇAMENTOS', (lancD.length + gastD.length) + ' no total'],
               ] as [string, string][]).map(([l, v]) => (
                 <div key={l}>
@@ -2551,6 +2558,8 @@ export default function Obras() {
         )}
 
         {/* aba serviços */}
+        {abaDetalhe === 'adicionais' && <AdicionaisObra obra={detalhe} orcamentos={orcamentos} onRecarregar={async () => setOrcamentos(await buscar('orcamentos', '?order=created_at.desc'))} />}
+
         {abaDetalhe === 'materiais' && (
           <MateriaisObra obra={detalhe} meuId={usuarios.find(u => u.email && userEmail && u.email.toLowerCase() === userEmail.toLowerCase())?.id || ''} />
         )}
@@ -2987,6 +2996,7 @@ export default function Obras() {
                     <div className="flex flex-col gap-2 text-sm">
                       <div className="flex justify-between"><span className="text-on-surface-variant">Custo Previsto</span><span className="font-semibold text-on-surface">{moeda(prevTotal)}</span></div>
                       <div className="flex justify-between"><span className="text-on-surface-variant">Lucro Previsto</span><span className={`font-semibold ${lucroPrevisto >= 0 ? 'text-primary-container' : 'text-error'}`}>{moeda(lucroPrevisto)}</span></div>
+                      {totalAdicionais > 0 && <div className="text-[11px] text-on-surface-variant">Inclui {moeda(totalAdicionais)} de adicionais; o custo previsto considera só os serviços cadastrados na obra.</div>}
                       <div className="flex justify-between"><span className="text-on-surface-variant">Pago a Fornecedores</span><span className="font-semibold text-error">{moeda(pagoFornecedores)}</span></div>
                       <div className="flex justify-between border-t border-outline-variant pt-2"><span className="text-on-surface-variant">Falta Pagar</span><span className="font-bold text-on-surface">{moeda(faltaPagar)}</span></div>
                     </div>
@@ -3947,7 +3957,7 @@ export default function Obras() {
         {([
           ['Em Execução', obras.filter(o => o.status === 'em_execucao').length, 'text-primary', 'construction'],
           ['Concluídas', obras.filter(o => o.status === 'concluida').length, 'text-on-surface-variant', 'task_alt'],
-          ['Volume Ativo', moeda(obras.filter(o => o.status === 'em_execucao').reduce((a, o) => a + parseFloat(o.valor_contrato || 0), 0)), 'text-tertiary', 'payments'],
+          ['Volume Ativo', moeda(obras.filter(o => o.status === 'em_execucao').reduce((a, o) => a + valorTotalObra(o, orcamentos), 0)), 'text-tertiary', 'payments'],
           ['Total Obras', obras.length, 'text-secondary', 'folder_open'],
         ] as [string, string | number, string, string][]).map(([l, v, c, icon]) => (
           <div key={l as string} className="bg-surface-container/70 backdrop-blur-md border border-outline-variant hover:border-primary transition-all duration-300 p-lg rounded-xl flex flex-col justify-between h-32 relative overflow-hidden">
@@ -3977,7 +3987,7 @@ export default function Obras() {
           {listaFiltrada.map(o => {
             const cc = custosObra(o.id)
             const rr = receitasObra(o.id)
-            const cct = parseFloat(o.valor_contrato || 0)
+            const cct = valorTotalObra(o, orcamentos)
             const pv = totalPrevisto(o.id)
             const rv = totalRealizado(o.id)
             const pp = o.gerenciamento ? pct(rr, cct) : pct(cc, cct)
@@ -4150,6 +4160,7 @@ function FormObra({ f, setF, obras, editando, salvar, cancelar, clienteCrm, setC
         <div>
           <label className={labelCls}>Valor do Contrato (R$)</label>
           <input className={inputCls} type="number" placeholder="0,00" value={f.valor_contrato} onChange={(e: any) => setF({ ...f, valor_contrato: e.target.value })} />
+          <p className="text-[11px] text-on-surface-variant mt-1">Valor do contrato original. Orçamentos adicionais aprovados são somados por fora, na aba Adicionais.</p>
         </div>
         <div>
           <label className={labelCls}>Dias de Trabalho</label>

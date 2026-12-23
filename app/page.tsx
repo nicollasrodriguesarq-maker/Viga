@@ -8,6 +8,7 @@ import { obterMinhasPermissoes, obterUsuariosVisiveis } from './lib/permissoes'
 import { hojeISO } from './lib/datas'
 import { convitesDoDia } from './lib/agendaParticipantes'
 import { calcularPeriodo } from './lib/financeiroCalc'
+import { buscarSomaAdicionais } from './lib/adicionais'
 
 const SUPABASE_URL = 'https://vupjtoeqltzlnplijnzr.supabase.co'
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1cGp0b2VxbHR6bG5wbGlqbnpyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2NTE4MzIsImV4cCI6MjA5NTIyNzgzMn0.gPSHIeM_dFQ_dmR1Ui1GSDLTVkFny2LDe2YtASapgPQ'
@@ -71,6 +72,7 @@ export default function Home() {
   const [aReceber, setAReceber] = useState(0)
   const [aPagar, setAPagar] = useState(0)
   const [obrasRecentes, setObrasRecentes] = useState<any[]>([])
+  const [adicionais, setAdicionais] = useState<Record<string, number>>({})
   const [todasObras, setTodasObras] = useState<any[]>([])
   const [compromissosHoje, setCompromissosHoje] = useState<any[]>([])
   const [loadingDash, setLoadingDash] = useState(false)
@@ -156,6 +158,7 @@ export default function Home() {
 
       setObrasAtivas(obrasVisiveis.filter((o: any) => o.status === 'em_execucao').length)
       setObrasRecentes(obrasVisiveis.slice(0, 4))
+      buscarSomaAdicionais().then(setAdicionais)
       setTodasObras(obrasVisiveis)
       const unidos = [...compromissos, ...convites.filter((c: any) => !compromissos.some((x: any) => x.id === c.id))].sort((a: any, b: any) => (a.hora_inicio || '') < (b.hora_inicio || '') ? -1 : 1)
       setCompromissosHoje(unidos)
@@ -372,7 +375,7 @@ export default function Home() {
             <div className="flex flex-col">
               {obrasRecentes.map((obra: any, i: number) => {
                 const badge = STATUS_CLASSES[obra.status] || STATUS_CLASSES.em_execucao
-                const contrato = parseFloat(obra.valor_contrato || 0)
+                const contrato = parseFloat(obra.valor_contrato || 0) + (adicionais[obra.id] || 0)
                 return (
                   <Link
                     href="/obras"

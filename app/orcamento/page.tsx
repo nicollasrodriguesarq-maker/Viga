@@ -9,7 +9,9 @@ import ResponsavelDoDocumento from '../components/ResponsavelDoDocumento'
 import { rotuloRev, codigoBase, codigoComRev, compararRevisoes, dataBRts } from '../lib/revisoes'
 import { brutoItem, descontoItem, liquidoItem, custoItem, pctDescontoItem, fatorDesconto, tipoDescontoItem } from '../lib/orcamentoCalc'
 import { CLIENTE_CRM_VAZIO, registrarClienteNoCrmInterativo, validarClienteCrm, type ValorClienteCrm } from '../lib/clienteCrm'
-import { CHAVE, useAbrirAlvo } from '../lib/abrirAlvo'
+import { CHAVE, prepararAlvo, useAbrirAlvo } from '../lib/abrirAlvo'
+import AnexosOrcamento from '../components/AnexosOrcamento'
+import { enviarAnexoOrcamento, listarAnexosOrcamento, removerArquivosDoOrcamento, tipoPeloArquivo } from '../lib/anexosOrcamento'
 import { atualizarPipelineDaProposta } from '../lib/propostaPipeline'
 import AvisoAutomatico from '../components/AvisoAutomatico'
 import { calcularDatasOrcamento, calcularPrazoProposta, RITMOS, ritmoValido, tipoDoItem, type Ritmo } from '../lib/prazoObra'
@@ -128,6 +130,9 @@ export default function Orcamento() {
   const [ritmo, setRitmo] = useState<Ritmo>('equilibrado')
   const [detalhe, setDetalhe] = useState<any>(null)
   const [abaDetalhe, setAbaDetalhe] = useState('itens')
+  const [qtdArquivos, setQtdArquivos] = useState(0)
+  const [arquivosNovos, setArquivosNovos] = useState<File[]>([])
+  const [criando, setCriando] = useState(false)
   const [ambienteAtivo, setAmbienteAtivo] = useState<any>(null)
   // o ritmo de execução escolhido fica salvo na proposta (e vai para a obra); sem escolha, vale o recomendado
   useEffect(() => { setRitmo(ritmoValido(detalhe?.ritmo_execucao)) }, [detalhe?.id])
@@ -174,6 +179,12 @@ export default function Orcamento() {
     })
     carregar()
   }, [])
+
+  const idArquivos = detalhe ? (detalhe.revisao_de || detalhe.id) : ''
+  useEffect(() => {
+    setQtdArquivos(0)
+    if (idArquivos) listarAnexosOrcamento(idArquivos).then(l => setQtdArquivos(l?.length || 0)).catch(() => {})
+  }, [idArquivos])
 
   // abre o orçamento apontado por um alerta (ou vindo do Levantamento)
   useAbrirAlvo(CHAVE.orcamento, !loading, async id => {
@@ -249,7 +260,13 @@ export default function Orcamento() {
     let orcId = orc?.id
     if (orcId) {
       await criar('orcamento_ambientes', { orcamento_id: orcId, nome: 'Geral', ordem: 0 })
+      const falhas: string[] = []
+      for (const f of arquivosNovos) {
+        try { await enviarAnexoOrcamento(orcId, f, tipoPeloArquivo(f), meuId || null) } catch (e: any) { falhas.push(e?.message || f.name) }
+      }
+      if (falhas.length) alert('O orçamento foi criado, mas houve problema com arquivo(s):\n' + falhas.join('\n') + '\n\nVocê pode anexar depois na aba Arquivos.')
     }
+    setArquivosNovos([])
     setJanela(null)
     setFOrc({ codigo: '', cliente_nome: '', endereco: '', condicao_pagamento: '', validade_dias: '30', observacao: '', tipo_execucao: 'obra', crm_lead_id: '' })
     setClienteCrm(CLIENTE_CRM_VAZIO)
@@ -326,6 +343,7 @@ export default function Orcamento() {
       const snap = await gravar('orcamentos', {
         ...resto, codigo: codigoBase(orc.codigo) + '-' + rotuloRev(atual), revisao: atual, revisao_de: orc.id,
         revisao_data: orc.revisao_data || orc.created_at, levantamento_id: null, obra_id: null, crm_lead_id: null,
+        ...('adicional_obra_id' in resto ? { adicional_obra_id: null } : {}),
       })
       snapId = snap.id
       const mapaAmb = new Map<string, string>()
@@ -357,7 +375,10 @@ export default function Orcamento() {
   async function excluirOrcamento(orc: any) {
     const nRevs = revisoesAnteriores(orc.id).length
     if (!confirm(`Excluir o orçamento ${orc.codigo} (${orc.cliente_nome})${nRevs > 0 ? ' e as ' + nRevs + ' revisão(ões) anterior(es)' : ''}? Esta ação não pode ser desfeita.`)) return
+    const anexos = await listarAnexosOrcamento(orc.id).catch(() => null)
     await remover('orcamentos', orc.id)
+    // só apaga os arquivos se o orçamento saiu mesmo (a exclusão pode ser negada pela permissão)
+    if (anexos?.length && (await buscar('orcamentos', `?id=eq.${orc.id}&select=id`)).length === 0) await removerArquivosDoOrcamento(anexos)
     carregar()
   }
 
@@ -1138,7 +1159,7 @@ export default function Orcamento() {
 
   function abrirRegimeProposta() {
     if (!detalhe) return
-    const obraVinculada = obras.find(o => o.id === detalhe.obra_id)
+    const obraVinculada = obras.find(o => o.id === (detalhe.obra_id || detalhe.adicional_obra_id))
     setRegimeProposta(obraVinculada?.dias_trabalho || 'seg_sex')
     setObservacaoProposta('')
     setJanela('regimeProposta')
@@ -1162,10 +1183,10 @@ export default function Orcamento() {
     }
 
     const prazoDias = calcularPrazoProposta(itensDoOrc, bancoItens, regimeProposta, ritmo, new Date(), ambientesDoOrc).prazoDias
-    const obraNome = obras.find(o => o.id === detalhe.obra_id)?.nome
+    const obraNome = obras.find(o => o.id === (detalhe.obra_id || detalhe.adicional_obra_id))?.nome
 
     const paginas =
-      paginaCapaInversa(obraNome || detalhe.cliente_nome, detalhe.tipo_execucao === 'projeto' ? 'Projeto' : 'Proposta de Obra', detalhe.cliente_nome, detalhe.endereco, new Date().toLocaleDateString('pt-BR'), parseInt(detalhe.validade_dias || '30'), cfg, origin, detalhe.contato_nome, rotuloRev(detalhe.revisao)) +
+      paginaCapaInversa(obraNome || detalhe.cliente_nome, detalhe.adicional_obra_id ? 'Orçamento Adicional' : detalhe.tipo_execucao === 'projeto' ? 'Projeto' : 'Proposta de Obra', detalhe.cliente_nome, detalhe.endereco, new Date().toLocaleDateString('pt-BR'), parseInt(detalhe.validade_dias || '30'), cfg, origin, detalhe.contato_nome, rotuloRev(detalhe.revisao)) +
       paginaHistoriaInversa(cfg) +
       paginaDivisorPortfolio(cfg) +
       paginasPortfolioInverso(origin, cfg) +
@@ -1358,6 +1379,7 @@ export default function Orcamento() {
               <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${detalhe.revisao_de ? 'bg-tertiary/10 text-tertiary border-tertiary/20' : 'bg-secondary/10 text-secondary border-secondary/20'}`} data-testid="rev-atual">{rotuloRev(detalhe.revisao)}{detalhe.revisao_de ? ' · anterior' : ''}</span>
               <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${EXECUCAO_BADGE[detalhe.tipo_execucao || 'obra']}`}>{EXECUCAO_NOME[detalhe.tipo_execucao || 'obra']}</span>
               <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${STATUS_BADGE[detalhe.status] || STATUS_BADGE.rascunho}`}>{STATUS_ORC[detalhe.status] || detalhe.status}</span>
+              {detalhe.adicional_obra_id && <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-primary/10 text-primary border-primary/30" data-testid="selo-adicional">➕ Adicional{detalhe.titulo_adicional ? ': ' + detalhe.titulo_adicional : ''}</span>}
               {!podeEditar && <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-on-surface-variant/10 text-on-surface-variant border-on-surface-variant/20">🔒 Somente leitura</span>}
             </div>
             <h1 className="text-headline-md font-headline text-on-surface">{detalhe.cliente_nome}</h1>
@@ -1388,7 +1410,10 @@ export default function Orcamento() {
             {podeEditar && !detalhe.revisao_de && <button className="bg-surface-container-high border border-secondary/40 text-secondary rounded-lg px-4 py-2.5 text-sm font-bold hover:bg-secondary/10 transition-all cursor-pointer" onClick={() => { setMotivoRevisao(''); setJanela('revisao') }} data-testid="btn-nova-revisao">📑 Nova revisão (REV{String((Number(detalhe.revisao) || 0) + 1).padStart(2, '0')})</button>}
             <button className="bg-primary-container text-on-primary-container rounded-lg px-4 py-2.5 text-sm font-bold hover:opacity-90 transition-all cursor-pointer" onClick={gerarPDF}>🖨️ Gerar Proposta PDF</button>
             <button className="bg-secondary text-on-secondary rounded-lg px-4 py-2.5 text-sm font-bold hover:opacity-90 transition-all cursor-pointer" onClick={abrirRegimeProposta}>📄 Gerar Proposta Completa</button>
-            {detalhe.status === 'aprovado' && podeEditar && (
+            {detalhe.adicional_obra_id && (
+              <button className="bg-secondary text-on-secondary rounded-lg px-4 py-2.5 text-sm font-bold hover:opacity-90 transition-all cursor-pointer" onClick={() => { prepararAlvo(CHAVE.obra, detalhe.adicional_obra_id, 'adicionais'); window.location.href = '/obras' }} data-testid="ver-obra-adicional">🔗 Ver obra</button>
+            )}
+            {detalhe.status === 'aprovado' && podeEditar && !detalhe.adicional_obra_id && (
               detalhe.obra_id ? (
                 <button className="bg-secondary text-on-secondary rounded-lg px-4 py-2.5 text-sm font-bold hover:opacity-90 transition-all cursor-pointer" onClick={verObraVinculada}>🔗 Ver Obra Vinculada</button>
               ) : (
@@ -1416,6 +1441,7 @@ export default function Orcamento() {
 
         <div className="flex gap-2 mb-lg flex-wrap">
           <button className={abaDetalhe === 'itens' ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe('itens')}>📋 Itens por Ambiente</button>
+          <button className={abaDetalhe === 'arquivos' ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe('arquivos')} data-testid="aba-arquivos">📎 Arquivos{qtdArquivos > 0 ? ' (' + qtdArquivos + ')' : ''}</button>
           <button className={abaDetalhe === 'banco' ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe('banco')}>📦 Banco de Itens</button>
           <button className={abaDetalhe === 'config' ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe('config')}>⚙️ Configurações</button>
           <button className={abaDetalhe === 'revisoes' ? tabActiveCls : tabInactiveCls} onClick={() => setAbaDetalhe('revisoes')} data-testid="aba-revisoes">🕘 Revisões{(revisoesAnteriores(detalhe.revisao_de || detalhe.id).length > 0) ? ' (' + (revisoesAnteriores(detalhe.revisao_de || detalhe.id).length + 1) + ')' : ''}</button>
@@ -1468,6 +1494,10 @@ export default function Orcamento() {
             </div>
           )
         })()}
+
+        {abaDetalhe === 'arquivos' && (
+          <AnexosOrcamento orcamentoId={detalhe.revisao_de || detalhe.id} levantamentoId={detalhe.levantamento_id} meuId={meuId} podeEditar={podeEditar} onContar={setQtdArquivos} />
+        )}
 
         {abaDetalhe === 'itens' && (
           <div className={sectionCls}>
@@ -1668,6 +1698,13 @@ export default function Orcamento() {
               <input className={inputCls + ' disabled:opacity-50'} disabled={!podeEditar} value={detalhe.endereco || ''} onChange={e => setDetalhe({ ...detalhe, endereco: e.target.value })} onBlur={() => editar('orcamentos', detalhe.id, { endereco: detalhe.endereco })} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3.5">
+              {detalhe.adicional_obra_id ? (
+              <div>
+                <label className={labelCls}>Título do adicional — obra {obras.find(o => o.id === detalhe.adicional_obra_id)?.nome || ''}</label>
+                <input className={inputCls + ' disabled:opacity-50'} disabled={!podeEditar} value={detalhe.titulo_adicional || ''} onChange={e => setDetalhe({ ...detalhe, titulo_adicional: e.target.value })} onBlur={() => editar('orcamentos', detalhe.id, { titulo_adicional: detalhe.titulo_adicional || null })} />
+                <div className="text-[11px] text-on-surface-variant mt-1">Para desvincular, use a aba Adicionais da obra.</div>
+              </div>
+              ) : (
               <div>
                 <label className={labelCls}>Obra Vinculada</label>
                 <select className={inputCls + ' disabled:opacity-50'} disabled={!podeEditar} value={detalhe.obra_id || ''} onChange={e => vincularObra(e.target.value)}>
@@ -1676,6 +1713,7 @@ export default function Orcamento() {
                 </select>
                 {detalhe.obra_id && <div className="text-[11px] text-primary mt-1">✓ Etapas de cronograma criadas em Obras</div>}
               </div>
+              )}
               <div>
                 <label className={labelCls}>Lead do CRM Vinculado</label>
                 <select className={inputCls + ' disabled:opacity-50'} disabled={!podeEditar} value={detalhe.crm_lead_id || ''}
@@ -2228,6 +2266,7 @@ export default function Orcamento() {
                       {!podeEditarOrcamento(orc) && <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full border bg-on-surface-variant/10 text-on-surface-variant border-on-surface-variant/20">🔒</span>}
                     </div>
                     <div className="text-base font-bold text-on-surface">{orc.cliente_nome}</div>
+                    {orc.adicional_obra_id && <div className="text-[12px] font-semibold text-primary mt-0.5">➕ Adicional de obra{orc.titulo_adicional ? ': ' + orc.titulo_adicional : ''}</div>}
                     {orc.endereco && <div className="text-body-sm text-on-surface-variant mt-0.5">📍 {orc.endereco}</div>}
                   </div>
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
@@ -2304,9 +2343,14 @@ export default function Orcamento() {
               <label className={labelCls}>Observações</label>
               <input className={inputCls} placeholder="Observações para a proposta" value={fOrc.observacao} onChange={e => setFOrc({ ...fOrc, observacao: e.target.value })} />
             </div>
+            <div className="mb-5">
+              <label className={labelCls}>📎 Arquivos base (opcional)</label>
+              <input type="file" multiple className="block w-full text-sm text-on-surface-variant file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:text-primary file:px-3 file:py-2 file:text-sm file:font-semibold file:cursor-pointer" onChange={e => setArquivosNovos(Array.from(e.target.files || []))} data-testid="novo-orc-arquivos" />
+              <div className="text-[11px] text-on-surface-variant mt-1">Projetos, plantas ou referências que o cliente mandou. Dá para anexar depois também.</div>
+            </div>
             <div className="flex gap-2 justify-end">
               <button className={btnSecondaryCls} onClick={() => setJanela(null)}>Cancelar</button>
-              <button className={btnPrimaryCls} onClick={salvarOrcamento}>Criar Orçamento</button>
+              <button className={btnPrimaryCls + ' disabled:opacity-50'} disabled={criando} onClick={async () => { setCriando(true); try { await salvarOrcamento() } finally { setCriando(false) } }}>{criando ? 'Criando...' : 'Criar Orçamento'}</button>
             </div>
           </div>
         </div>

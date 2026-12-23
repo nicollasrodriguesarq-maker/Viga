@@ -25,6 +25,15 @@ async function criar(tabela: string, dados: object) {
 async function editar(tabela: string, id: string, dados: object) {
   try { const r = await fetch(BASE + '/' + tabela + '?id=eq.' + id, { method: 'PATCH', headers: H, body: JSON.stringify(dados) }); return r.ok } catch { return false }
 }
+// Grava no lead e confirma que a linha foi mesmo alterada (o banco responde "ok" mesmo quando a permissão
+// não deixa alterar nada). keepalive: a gravação termina mesmo se a pessoa sair da tela em seguida.
+async function gravarLead(id: string, dados: object): Promise<boolean> {
+  try {
+    const r = await fetch(BASE + '/crm_leads?id=eq.' + id, { method: 'PATCH', headers: { ...H, Prefer: 'return=representation' }, body: JSON.stringify(dados), keepalive: true })
+    const d = await r.json()
+    return r.ok && Array.isArray(d) && d.length > 0
+  } catch { return false }
+}
 async function remover(tabela: string, id: string): Promise<boolean> {
   try { const r = await fetch(BASE + '/' + tabela + '?id=eq.' + id, { method: 'DELETE', headers: H }); return r.ok } catch { return false }
 }
@@ -121,6 +130,7 @@ export default function CRM() {
   const [fLead, setFLead] = useState(FORM_LEAD_VAZIO)
 
   const [detalhe, setDetalhe] = useState<any>(null)
+  const [gravacao, setGravacao] = useState<'' | 'salvando' | 'salvo' | 'erro'>('')
   const [atividades, setAtividades] = useState<any[]>([])
   const [fAtividade, setFAtividade] = useState({ tipo: 'ligacao', descricao: '' })
   const [editandoAtividadeId, setEditandoAtividadeId] = useState<string | null>(null)
@@ -151,7 +161,7 @@ export default function CRM() {
   })
 
   async function carregar() {
-    setLoading(true)
+    // sem setLoading(true): a tela de "Carregando" só aparece na primeira vez, senão o lead aberto é desmontado
     const [l, c, u, o, lev, ct] = await Promise.all([
       buscar('crm_leads', '?order=created_at.desc'),
       buscar('clientes', '?order=nome.asc'),
@@ -250,9 +260,23 @@ export default function CRM() {
     carregar()
   }
 
+  // Aplica a mudança no lead aberto e na lista, pra tela nunca mostrar (nem regravar) valor antigo.
+  function aplicarNoLead(id: string, dados: object) {
+    setDetalhe((d: any) => (d?.id === id ? { ...d, ...dados } : d))
+    setLeads(ls => ls.map(x => (x.id === id ? { ...x, ...dados } : x)))
+  }
+
   async function abrirDetalheLead(l: any) {
-    setDetalhe(l)
+    // lê o lead de novo: outra pessoa pode ter preenchido algo desde que a lista foi carregada
+    const [fresco] = await buscar('crm_leads', '?id=eq.' + l.id)
+    const lead = fresco || l
+    aplicarNoLead(lead.id, lead)
+    setDetalhe(lead)
     setJanela('detalhe')
+    setGravacao('')
+    setAtividades([])
+    setFAtividade({ tipo: 'ligacao', descricao: '' })
+    setEditandoAtividadeId(null)
     const a = await buscar('crm_atividades', '?lead_id=eq.' + l.id + '&order=created_at.desc')
     setAtividades(a)
   }
@@ -311,8 +335,9 @@ export default function CRM() {
     if (!detalhe) return
     const etapaAnterior = detalhe.etapa
     const dados = { etapa: novaEtapa, updated_at: new Date().toISOString(), ...dadosExtra }
-    const ok = await editar('crm_leads', detalhe.id, dados)
+    const ok = await gravarLead(detalhe.id, dados)
     if (!ok) return alert('Não foi possível mudar a etapa. Tente novamente.')
+    aplicarNoLead(detalhe.id, dados)
     await criar('crm_atividades', {
       lead_id: detalhe.id, tipo: 'mudanca_etapa',
       descricao: `${ETAPA_NOME[etapaAnterior] || etapaAnterior} → ${ETAPA_NOME[novaEtapa] || novaEtapa}`,
@@ -321,8 +346,6 @@ export default function CRM() {
     // a proposta vinculada acompanha o pipeline (enviada / aprovada / reprovada) sem precisar abrir o Orçamento
     const avisoProposta = await atualizarPropostaDoLead(detalhe.id, novaEtapa)
     if (avisoProposta) { setAvisoAuto(avisoProposta); }
-    const atualizado = { ...detalhe, ...dados }
-    setDetalhe(atualizado)
     setJanela('detalhe')
     const a = await buscar('crm_atividades', '?lead_id=eq.' + detalhe.id + '&order=created_at.desc')
     setAtividades(a)
@@ -348,23 +371,37 @@ export default function CRM() {
   // Ficam sempre visíveis e editáveis no detalhe do lead, independente da etapa atual em que
   // ele está agora — assim dá pra voltar e linkar/editar informação retroativamente (ex.: uma
   // proposta que já tinha sido enviada antes do CRM existir), não só no momento da transição.
-  async function salvarCampoLead(campo: string, valor: any) {
+  // Mostra a mudança na hora e grava; se o banco recusar, desfaz e avisa (nada falha em silêncio).
+  async function salvarNoLead(dados: Record<string, any>): Promise<boolean> {
+    if (!detalhe) return false
+    const id = detalhe.id
+    const antes = Object.fromEntries(Object.keys(dados).map(k => [k, detalhe[k] ?? null]))
+    aplicarNoLead(id, dados)
+    setGravacao('salvando')
+    const ok = await gravarLead(id, { ...dados, updated_at: new Date().toISOString() })
+    setGravacao(ok ? 'salvo' : 'erro')
+    if (!ok) {
+      aplicarNoLead(id, antes)
+      alert('Não foi possível salvar. Confira a internet (ou saia e entre de novo) e preencha outra vez.')
+    }
+    return ok
+  }
+  async function salvarCampoLead(campo: string, el: HTMLInputElement | HTMLTextAreaElement) {
     if (!detalhe) return
-    await editar('crm_leads', detalhe.id, { [campo]: valor })
+    if (el.validity.badInput) return alert('Valor incompleto ou inválido: nada foi gravado. Confira o campo.')
+    const numero = el.type === 'number'
+    const valor = el.value === '' ? null : numero ? Number(el.value) : el.value
+    const atual = detalhe[campo] == null || detalhe[campo] === '' ? null : numero ? Number(detalhe[campo]) : detalhe[campo]
+    // só grava o que a pessoa mudou: entrar e sair de um campo não pode apagar nem sobrescrever nada
+    if (valor === atual) return
+    if (el.type === 'date' && valor && String(valor) < '2000') return alert('Confira o ano da data: nada foi gravado.')
+    await salvarNoLead({ [campo]: valor })
   }
   async function definirStatusLead(v: string) {
-    if (!detalhe) return
-    const valor = v || null
-    await editar('crm_leads', detalhe.id, { status_lead: valor })
-    setDetalhe({ ...detalhe, status_lead: valor })
-    carregar()
+    await salvarNoLead({ status_lead: v || null })
   }
   async function vincularLevantamento(id: string) {
-    if (!detalhe) return
-    const valor = id || null
-    await editar('crm_leads', detalhe.id, { levantamento_id: valor })
-    setDetalhe({ ...detalhe, levantamento_id: valor })
-    carregar()
+    await salvarNoLead({ levantamento_id: id || null })
   }
   // O vínculo mora no lado do orçamento (orcamentos.crm_lead_id), não em crm_leads — assim um
   // orçamento continua sendo o dono de seus próprios dados (valor, condição, validade) e o CRM só
@@ -379,19 +416,12 @@ export default function CRM() {
       await editar('orcamentos', orcamentoId, { crm_lead_id: detalhe.id })
       dadosLead.valor_proposta = orc ? num(orc.total_geral) : detalhe.valor_proposta
       if (!detalhe.data_proposta_enviada) dadosLead.data_proposta_enviada = new Date().toISOString().slice(0, 10)
-      await editar('crm_leads', detalhe.id, dadosLead)
+      await salvarNoLead(dadosLead)
       // se o lead já está numa etapa de proposta/fechamento, a proposta vinculada assume o status correspondente
       const aviso = await atualizarPropostaDoLead(detalhe.id, detalhe.etapa)
       if (aviso) setAvisoAuto(aviso)
     }
-    setDetalhe({ ...detalhe, ...dadosLead })
     carregar()
-  }
-  async function salvarFollowup(data: string) {
-    if (!detalhe) return
-    const valor = data || null
-    await editar('crm_leads', detalhe.id, { proximo_followup: valor })
-    setDetalhe({ ...detalhe, proximo_followup: valor })
   }
   async function avancarParaQualificacao() {
     await confirmarMudancaEtapa('qualificacao')
@@ -871,6 +901,9 @@ export default function CRM() {
                   {STATUS_LEAD_OPCOES.map(s => <option key={s} value={s}>{STATUS_LEAD_NOME[s]}</option>)}
                 </select>
                 {detalhe.cliente_id && <span className="text-[11px] text-primary">🤝 Cliente vinculado</span>}
+                <span className={'text-[11px] ml-auto ' + (gravacao === 'erro' ? 'text-error font-bold' : gravacao === 'salvo' ? 'text-primary' : 'text-on-surface-variant')} data-testid="lead-gravacao" role="status">
+                  {gravacao === 'salvando' ? 'Salvando…' : gravacao === 'salvo' ? '✓ Salvo' : gravacao === 'erro' ? 'Não salvou' : 'Salva ao sair de cada campo'}
+                </span>
               </div>
             </div>
 
@@ -909,24 +942,24 @@ export default function CRM() {
                 <div className="mb-3">
                   <label className={labelCls}>Localização</label>
                   <input className={inputCls} placeholder="Endereço do imóvel/obra" defaultValue={detalhe.localizacao || ''} key={'loc' + detalhe.id}
-                    onBlur={e => salvarCampoLead('localizacao', e.target.value || null)} />
+                    onBlur={e => salvarCampoLead('localizacao', e.target)} />
                 </div>
                 <div className="grid grid-cols-2 gap-3 mb-3">
                   <div>
                     <label className={labelCls}>Tipo de obra</label>
                     <input className={inputCls} placeholder="Ex: Projeto de apartamento — 36m²" defaultValue={detalhe.tipo_obra || ''} key={'tob' + detalhe.id}
-                      onBlur={e => salvarCampoLead('tipo_obra', e.target.value || null)} />
+                      onBlur={e => salvarCampoLead('tipo_obra', e.target)} />
                   </div>
                   <div>
                     <label className={labelCls}>Prazo estimado</label>
                     <input className={inputCls} placeholder="Ex: 2 meses" defaultValue={detalhe.prazo_estimado || ''} key={'prz' + detalhe.id}
-                      onBlur={e => salvarCampoLead('prazo_estimado', e.target.value || null)} />
+                      onBlur={e => salvarCampoLead('prazo_estimado', e.target)} />
                   </div>
                 </div>
                 <div>
                   <label className={labelCls}>Ticket estimado (R$)</label>
                   <input className={inputCls} type="number" placeholder="Se já houver uma média ou algo adiantado com o cliente" defaultValue={detalhe.ticket_estimado ?? ''} key={'tkt' + detalhe.id}
-                    onBlur={e => salvarCampoLead('ticket_estimado', e.target.value ? num(e.target.value) : null)} />
+                    onBlur={e => salvarCampoLead('ticket_estimado', e.target)} />
                 </div>
               </div>
 
@@ -943,28 +976,28 @@ export default function CRM() {
                   <div>
                     <label className={labelCls}>Feedback</label>
                     <textarea className={inputCls + ' min-h-[60px] resize-y'} defaultValue={detalhe.feedback_visita || ''} key={'fb' + detalhe.id}
-                      onBlur={e => salvarCampoLead('feedback_visita', e.target.value || null)} />
+                      onBlur={e => salvarCampoLead('feedback_visita', e.target)} />
                   </div>
                   <div>
                     <label className={labelCls}>Observações</label>
                     <textarea className={inputCls + ' min-h-[60px] resize-y'} defaultValue={detalhe.observacao_visita || ''} key={'obv' + detalhe.id}
-                      onBlur={e => salvarCampoLead('observacao_visita', e.target.value || null)} />
+                      onBlur={e => salvarCampoLead('observacao_visita', e.target)} />
                   </div>
                 </div>
                 <div className="mb-3">
                   <label className={labelCls}>Interesse</label>
                   <textarea className={inputCls + ' min-h-[50px] resize-y'} defaultValue={detalhe.interesse || ''} key={'int' + detalhe.id}
-                    onBlur={e => salvarCampoLead('interesse', e.target.value || null)} />
+                    onBlur={e => salvarCampoLead('interesse', e.target)} />
                 </div>
                 <div className="mb-3">
                   <label className={labelCls}>Necessidades</label>
                   <textarea className={inputCls + ' min-h-[50px] resize-y'} defaultValue={detalhe.necessidades || ''} key={'nec' + detalhe.id}
-                    onBlur={e => salvarCampoLead('necessidades', e.target.value || null)} />
+                    onBlur={e => salvarCampoLead('necessidades', e.target)} />
                 </div>
                 <div>
                   <label className={labelCls}>Próximos passos</label>
                   <textarea className={inputCls + ' min-h-[50px] resize-y'} defaultValue={detalhe.proximos_passos || ''} key={'pxp' + detalhe.id}
-                    onBlur={e => salvarCampoLead('proximos_passos', e.target.value || null)} />
+                    onBlur={e => salvarCampoLead('proximos_passos', e.target)} />
                 </div>
               </div>
 
@@ -996,11 +1029,12 @@ export default function CRM() {
                     <div className="mb-3">
                       <label className={labelCls}>Produtos/serviços</label>
                       <textarea className={inputCls + ' min-h-[60px] resize-y'} defaultValue={detalhe.produtos_servicos || ''} key={'psv' + detalhe.id}
-                        onBlur={e => salvarCampoLead('produtos_servicos', e.target.value || null)} />
+                        onBlur={e => salvarCampoLead('produtos_servicos', e.target)} />
                     </div>
                     <div>
                       <label className={labelCls}>Alerta de follow-up</label>
-                      <input className={inputCls} type="date" value={detalhe.proximo_followup || ''} onChange={e => salvarFollowup(e.target.value)} />
+                      <input className={inputCls} type="date" defaultValue={detalhe.proximo_followup || ''} key={'fup' + detalhe.id}
+                        onBlur={e => salvarCampoLead('proximo_followup', e.target)} />
                       <p className="text-[11px] text-on-surface-variant mt-1">Some no sininho de notificações quando a data chegar. Se deixar em branco, o sistema avisa sozinho 3 dias depois do envio sem retorno.</p>
                     </div>
                   </div>
